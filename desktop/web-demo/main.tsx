@@ -74,7 +74,7 @@ function Downloads() {
       <header className="download-heading">
         <span className="download-version">Charter {version}</span>
         <h2>下载 Charter</h2>
-        <p>无需账户。选一个文件夹，就能开始整理公司资料。</p>
+        <p>新版公司页集中展示任职、持股和申报。建档清单可分步完成，文件包和备份也能在本机处理。</p>
       </header>
       <div className="download-picker">
         <div className="picker-label">01 / 选择系统</div>

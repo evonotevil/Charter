@@ -4,7 +4,7 @@
 
 Charter 是面向海外子公司管理的 Mac / Windows 桌面应用。你可以查看一家公司背后的股东与任职人员，追踪下一次申报，整理材料，并按用途导出带水印的文件包。
 
-**当前版本：5.5.9** · [下载应用](#下载与安装) · [产品网站与交互演示](https://evonotevil.github.io/Charter/) · [更新记录](https://github.com/evonotevil/Charter/releases)
+**当前版本：5.6.0** · [下载应用](#下载与安装) · [产品网站与交互演示](https://evonotevil.github.io/Charter/) · [更新记录](https://github.com/evonotevil/Charter/releases)
 
 ![Charter 公司总览：集中查看集团公司、法域和待办事项](site/assets/screens/03-companies.png)
 
@@ -12,33 +12,34 @@ Charter 是面向海外子公司管理的 Mac / Windows 桌面应用。你可以
 
 | 系统 | 安装包 |
 | --- | --- |
-| macOS 13+ · Apple 芯片（M1 及以后） | [下载 DMG](https://github.com/evonotevil/Charter/releases/download/v5.5.9/Charter-5.5.9-Mac-arm64.dmg) · [下载 ZIP](https://github.com/evonotevil/Charter/releases/download/v5.5.9/Charter-5.5.9-Mac-arm64.zip) |
-| macOS 13+ · Intel | [下载 DMG](https://github.com/evonotevil/Charter/releases/download/v5.5.9/Charter-5.5.9-Mac-x64.dmg) · [下载 ZIP](https://github.com/evonotevil/Charter/releases/download/v5.5.9/Charter-5.5.9-Mac-x64.zip) |
-| Windows 10 / 11 · x64 | [下载安装版 EXE](https://github.com/evonotevil/Charter/releases/download/v5.5.9/Charter-5.5.9-Windows-Setup.exe) · [下载免安装 ZIP](https://github.com/evonotevil/Charter/releases/download/v5.5.9/Charter-5.5.9-Windows-x64.zip) |
+| macOS 13+ · Apple 芯片（M1 及以后） | [下载 DMG](https://github.com/evonotevil/Charter/releases/download/v5.6.0/Charter-5.6.0-Mac-arm64.dmg) · [下载 ZIP](https://github.com/evonotevil/Charter/releases/download/v5.6.0/Charter-5.6.0-Mac-arm64.zip) |
+| macOS 13+ · Intel | [下载 DMG](https://github.com/evonotevil/Charter/releases/download/v5.6.0/Charter-5.6.0-Mac-x64.dmg) · [下载 ZIP](https://github.com/evonotevil/Charter/releases/download/v5.6.0/Charter-5.6.0-Mac-x64.zip) |
+| Windows 10 / 11 · x64 | [下载安装版 EXE](https://github.com/evonotevil/Charter/releases/download/v5.6.0/Charter-5.6.0-Windows-Setup.exe) · [下载免安装 ZIP](https://github.com/evonotevil/Charter/releases/download/v5.6.0/Charter-5.6.0-Windows-x64.zip) |
 
 Mac 可打开 DMG 后将 Charter 拖入“应用程序”，或解压 ZIP 后将 Charter 移入“应用程序”。Windows 可运行安装程序，或解压免安装 ZIP 后运行 `Charter.exe`。升级前先退出正在运行的 Charter。
 
 安装包尚未使用 Apple Developer ID 或 Windows 商业代码签名证书，首次打开可能出现系统提示。Mac 可在访达中右键选择“打开”，或在“系统设置 → 隐私与安全性”中允许打开；Windows SmartScreen 可选择“更多信息 → 仍要运行”。
 
-[完整发布说明](https://github.com/evonotevil/Charter/releases/latest) · [SHA-256 校验值](https://github.com/evonotevil/Charter/releases/download/v5.5.9/SHA256SUMS.txt)
+[完整发布说明](https://github.com/evonotevil/Charter/releases/latest) · [SHA-256 校验值](https://github.com/evonotevil/Charter/releases/download/v5.6.0/SHA256SUMS.txt)
 
 ## 能做什么
 
 | 工作 | Charter 提供的能力 |
 | --- | --- |
-| 管理集团公司 | 按集团与法域整理公司，集中查看基本资料、股东、董事、高管与关联中介。 |
-| 看清股权关系 | 用结构图和列表查看直接持股、穿透关系、代持与历史结构，核对缺失或待补的信息。 |
+| 管理集团公司 | 按集团与法域整理公司；新版公司页集中展示基本资料、董事、高管、股东、申报、默认中介、常备文件与变更历史。 |
+| 看清股权关系 | 用结构图和列表查看直接持股、间接持有、代持与历史结构；任职和持股记录可显示起始日与依据状态。 |
 | 跟进申报与到期 | 在申报日历查看待办、记录完成情况；支持提醒、日历订阅及系统日历同步。 |
-| 整理公司与个人材料 | 在“已有材料 / 完整性审阅”之间切换，设置我负责、中介保管、待确认、不在我的范围或不适用。只有“我负责”的缺项计入完整度。 |
-| 保留核实依据 | 将文件关联到公司、人员、任职或持股；记录证据类型、页码和核实状态，追踪旧版与新版。 |
-| 准备对外文件包 | 按用途选文件、预览水印、指定接收方和保存位置；支持清除文件信息、可选压平、发送记录及再次导出。处理导出副本，保留原件。 |
-| 备份与升级 | 导出和恢复完整备份。在“关于与更新”中检查新版本、查看更新内容并直接下载当前系统对应的安装包。 |
+| 建档与记录变更 | 使用建档清单补齐董事、常备文件、首次申报日期与默认中介；“记一次变更”支持草稿保护、保存后撤销和改正录错。 |
+| 整理公司与个人材料 | 待整理文件可识别类型、公司与人员，并按公司法域匹配文件类型；常备文件区分“需要”与“不适用或不归我保管”。 |
+| 保留核实依据 | 将档案中的文件关联到公司、人员、任职或持股；只有仍在档案中的关联文件才计为“有依据”。 |
+| 准备对外文件包 | 从模板开始选文件，也可临时添加档案中的任意文件；逐份选择原样或加水印，导出 PDF 材料和目录，并可清除文件信息。 |
+| 备份与升级 | 创建加密备份，恢复前预览差异；可设置每天或每周自动备份。在“关于与更新”中检查和下载新版本。 |
 
 系统日历同步在 Mac 上使用 Apple 日历，Windows 上需要桌面版 Outlook；也可使用 `.ics` 订阅文件。
 
 ## 界面预览
 
-以下截图均使用虚构示例数据，具体界面以当前版本为准。点击展开查看各个工作区。
+以下截图均使用虚构示例数据，作为功能示意；部分画面可能来自较早版本。当前界面请以[产品网站的交互演示](https://evonotevil.github.io/Charter/)和已安装应用为准。点击展开查看各个工作区。
 
 <details>
 <summary>股权结构：从集团看到公司和最终持有人</summary>
