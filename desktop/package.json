@@ -1,7 +1,7 @@
 {
   "name": "charter-desktop",
   "private": true,
-  "version": "5.5.9",
+  "version": "5.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -90,6 +90,15 @@
       },
       "artifactName": "Charter-${version}-Mac-${arch}.${ext}"
     },
+    "fileAssociations": [
+      {
+        "ext": "charter-backup",
+        "name": "Charter Backup",
+        "description": "Charter 加密备份",
+        "role": "Viewer",
+        "icon": "backup"
+      }
+    ],
     "win": {
       "target": [
         {

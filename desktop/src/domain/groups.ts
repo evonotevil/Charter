@@ -1,4 +1,4 @@
-// 集团成员推导：从顶层沿持股往下，排除你排除的公司，再加上手动归入的公司。
+// 品牌成员推导：从顶层沿持股往下，排除你排除的公司，再加上手动归入的公司。
 
 import type { Day } from "./day";
 import { type Company, type CorporateGroup, type GroupRow, type Holding, type NodeRef, isActiveOn, ref, refKey, sameRef } from "./models";
@@ -69,7 +69,7 @@ export type GroupMembership =
 
 export const isMember = (m: GroupMembership) => m.kind === "top" || m.kind === "derived" || m.kind === "manual";
 export const sourceLabel = (m: GroupMembership) =>
-  ({ top: "顶层", derived: "股权推导", manual: "手动加入", excluded: "已排除", none: "不在集团" })[m.kind];
+  ({ top: "顶层", derived: "股权推导", manual: "手动加入", excluded: "已排除", none: "不在品牌" })[m.kind];
 
 export function membershipOf(companyID: string, g: CorporateGroup, rows: GroupRow[]): GroupMembership {
   if (excludedSet(g).has(companyID)) return { kind: "excluded" };
@@ -92,7 +92,7 @@ export function membershipOf(companyID: string, g: CorporateGroup, rows: GroupRo
   return { kind: "derived", path, percents };
 }
 
-/** 1.x 的“所属集团”文字迁移为集团。 */
+/** 1.x 的“所属品牌”文字迁移为品牌。 */
 export function legacyGroups(companies: Company[], holdings: Holding[], today: Day, newID: () => string): CorporateGroup[] {
   const names = [...new Set(companies.map((c) => c.group).filter((s) => s))].sort();
   return names.map((name) => {

@@ -1,9 +1,10 @@
 // 文件页：按归属分组的现行文件，筛选、多选、导出 ZIP、继续未完成的导入。移植自 FilesView.swift。
 
+import { GroupFilter } from "./Companies";
 import { companyTint } from "../ui/uistyle";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as D from "../domain/day";
-import { type Document, type DocumentType, type NodeRef } from "../domain/models";
+import { type Document, type DocumentType, type NodeRef, documentLabel } from "../domain/models";
 import { type Freshness, expiryOf, freshnessLabel, freshnessNeedsAttention, freshnessRank } from "../domain/engine";
 import { snapshotTitle } from "../domain/folder";
 import { useApp, useAppContext } from "../state/hooks";
@@ -12,7 +13,9 @@ import { writeZip } from "../services/files";
 import { platform } from "../platform/platform";
 import { Icon } from "../ui/Icon";
 import { InboxPane, TrashPane } from "./Lifecycle";
-import { hasActiveModal, Tabs, Avatar, Button, Checkbox, EmptyStateView, JurisdictionBadge, type MenuEntry, Pill, Segmented, divider, header, item, useContextMenu, PageHeader } from "../ui/kit";
+import { hasActiveModal, Tabs, Avatar, Button, Checkbox, EmptyStateView, delight, JurisdictionBadge, type MenuEntry, Pill, Segmented, divider, header, item, useContextMenu, PageHeader, StickyBar, Note, ActionMenu } from "../ui/kit";
+import { shortcutLabel } from "../ui/kit";
+import { badgeText } from "../ui/kit";
 import { DropTarget } from "../ui/drop";
 import { FileThumb, batchOpen, clearThumbCache, openEntries, ReissueRequestSheet, freshnessPill, useStageFile } from "./common";
 import { ExtraTags, StatusTag, statusOfFreshness } from "./Status";
@@ -58,7 +61,7 @@ function FilesSubPage() {
     (view.scope === "all" || view.scope === d.owner.kind || view.scope === ownerKey(d.owner)) &&
     (!query || [store.docType(d.typeID)?.name, store.nameOf(d.owner), d.originalFileName].some((v) => v?.toLowerCase().includes(query)))).length;
   return (
-    <DropTarget message="松开即可加入待整理" onDrop={(paths) => router.startImport(paths, null)} style={{ flex: 1, minHeight: 0, display: "flex" }}>
+    <DropTarget className="u-flex-1 u-min-height-0 u-display-flex" message="松开即可上传" onDrop={(paths) => router.startImport(paths, null)}>
       <div className="page"><div className="page-inner">
         <PageHeader title="文件" subtitle={inbox ? `${store.data.inbox.length} 份待整理` : `废纸篓 ${store.data.trash.length} 份：30 天内可恢复。`} />
         <FilesTabs count={count} />
@@ -86,7 +89,7 @@ function DocumentsView() {
   const search = useRef<HTMLInputElement>(null);
   const [fsort, setFsortState] = useState<FSort>(() => (platform().prefGet("files.sort") as FSort) || "status");
   const setFsort = (k: FSort) => { setFsortState(k); platform().prefSet("files.sort", k); };
-  const th = (k: FSort, label: string) => <th aria-sort={fsort === k ? "descending" : "none"}><button className="row gap4" style={{ font: "inherit", color: fsort === k ? "var(--ink)" : "inherit" }} onClick={() => setFsort(fsort === k ? "status" : k)} title={fsort === k ? "恢复按状态排序" : `按${label}排序`}>{label}{fsort === k && <Icon name="chevron.down" size={9} />}</button></th>;
+  const th = (k: FSort, label: string) => <th aria-sort={fsort === k ? "descending" : "none"}><button className="row gap4 u-font-inherit" style={{ color: fsort === k ? "var(--ink)" : "inherit" }} onClick={() => setFsort(fsort === k ? "status" : k)} title={fsort === k ? "恢复按状态排序" : `按${label}排序`}>{label}{fsort === k && <Icon name="chevron.down" size={9} />}</button></th>;
   const setGrid = (g: boolean) => { setGridState(g); platform().prefSet("files.grid", g ? "1" : "0"); if (!g) clearThumbCache(); };
   useEffect(() => () => clearThumbCache(), []);
   const filter = router.filesFilter, horizon = router.filesHorizon;
@@ -121,10 +124,11 @@ function DocumentsView() {
     session.scrollTop = page.current.scrollTop;
     restoreTop.current = null;
   }, [session, browse, filter]);
-  const expansionField = q ? "collapsedSearch" : !isBroadScope(scope) || filter === 2 ? "collapsedMatches" : "expanded";
+  // 5.6：默认展开到文件行，用户收起的分组单独记住。
+  const expansionField = q ? "collapsedSearch" : "collapsedMatches";
   const groupKeys = browse[expansionField];
   const isGroupOpen = useCallback((key: string) =>
-    expansionField === "expanded" ? groupKeys.has(key) : !groupKeys.has(key), [expansionField, groupKeys]);
+    !groupKeys.has(key), [groupKeys]);
   const allSnapshots = useMemo(() => {
     const scope = store.companyIDsForFilter(groupFilter);
     return store.data.documents.filter((d) => !d.supersededBy && (d.owner.kind === "person" || !scope || scope.has(d.owner.id)))
@@ -146,7 +150,7 @@ function DocumentsView() {
     return [...options.values()].sort((a, b) => a.name.localeCompare(b.name, "zh"));
   }, [allSnapshots, store]);
   const activeOwner = isBroadScope(scope) ? undefined : owners.find((o) => ownerKey(o) === scope);
-  // 导入、删除或切换集团后，失效的具体归属回到原来的范围。
+  // 导入、删除或切换品牌后，失效的具体归属回到原来的范围。
   useLayoutEffect(() => {
     if (!isBroadScope(scope) && !activeOwner) changeScope(browse.broadScope);
   }, [scope, activeOwner]);
@@ -310,16 +314,16 @@ function DocumentsView() {
           </button>}
         </div> : <div className="row gap10"><span className="t-card">{title}</span>{summary}</div>}
         {isOpen && (grid ? (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 200px))", gap: 16 }}>
+          <div className="u-display-grid u-grid-template-columns-repeat-auto-fill-minmax-160px-200px u-gap-16px">
             {list.map((s) => <DeferredFiles key={s.d.id} watch={watchFiles} label={s.d.originalFileName}>{() =>
               <FileCard snap={s} showOwner={!owner} selected={selected.has(s.d.id)} extraMenu={selected.size > 1 && selected.has(s.d.id) ? makeBatchMenu : undefined} onClick={click} />}
             </DeferredFiles>)}
           </div>
         ) : (
-          <div className="card flush" style={{ overflowX: "auto" }}>
+          <div className="card flush u-overflow-x-auto">
             <table className={`table files-table ${owner ? "files-table-grouped" : "files-table-flat"}`} aria-rowcount={list.length + 1} aria-label={`${title}的文件`}>
               {/* 5.3.2：各分组共用同一套列宽，跨分组竖向对齐 */}
-              <colgroup><col style={{ width: 52 }} /><col />{!owner && <col style={{ width: 220 }} />}<col style={{ width: 132 }} /><col style={{ width: 132 }} /><col style={{ width: 168 }} /><col style={{ width: 132 }} /></colgroup>
+              <colgroup><col className="u-width-52px" /><col />{!owner && <col className="u-width-220px" />}<col className="u-width-132px" /><col className="u-width-132px" /><col className="u-width-168px" /><col className="u-width-132px" /></colgroup>
               <thead><tr><th><span className="sr-only">选择</span></th>{th("type", "文件")}{!owner && <th>归属</th>}{th("issue", "签发")}{th("expiry", "到期")}{th("status", "状态")}<th><span className="sr-only">操作</span></th></tr></thead>
               {Array.from({ length: Math.ceil(list.length / rowsPerChunk) }, (_, i) => {
                 const start = i * rowsPerChunk, end = Math.min(start + rowsPerChunk, list.length);
@@ -334,31 +338,27 @@ function DocumentsView() {
   };
 
   const empty = () => {
-    if (q) return <EmptyStateView symbol="magnifyingglass" title={`没有找到“${query}”`} message="可以清除搜索，或更换归属后再试。" actionTitle="清除搜索" action={() => setQuery("")} />;
-    if (!scoped.length) return <EmptyStateView symbol="doc.on.doc" title="当前范围没有文件" message="当前集团或归属下没有现行文件。" actionTitle="查看全部范围"
+    if (q) return <EmptyStateView symbol="magnifyingglass" art="magnifier" title={`没有找到“${query}”`} message="可以清除搜索，或更换归属后再试。" actionTitle="清除搜索" action={() => setQuery("")} />;
+    if (!scoped.length) return <EmptyStateView symbol="doc.on.doc" title="当前范围没有文件" message="当前品牌或归属下没有现行文件。" actionTitle="查看全部范围"
       action={() => { changeCriteria(chooseFilesScope(browse, "all"), 0); router.set("groupFilter", null); }} />;
-    return <EmptyStateView symbol={filter === 2 ? "checkmark.seal" : "doc.on.doc"} title={filter === 1 ? `未来 ${horizon} 天没有即将到期的文件` : filter === 2 ? "当前范围没有需要处理的文件" : "最近 30 天没有添加文件"}
+    return <EmptyStateView symbol={filter === 2 ? "checkmark.seal" : "doc.on.doc"} title={filter === 1 ? `未来 ${horizon} 天没有即将到期的文件` : filter === 2 ? delight(["当前范围没有需要处理的文件", "都处理好了，没有待办文件", "清清爽爽，没有要处理的文件"]) : "最近 30 天没有添加文件"}
       message={`当前范围内还有 ${scoped.length} 份现行文件。`} actionTitle="查看全部文件" action={() => setStatus(0)} />;
   };
 
   return (
-    <DropTarget message="松开即可加入待整理" radius={20} onDrop={(paths) => router.startImport(paths, null)} style={{ flex: 1, minHeight: 0, display: "flex" }}>
+    <DropTarget className="u-flex-1 u-min-height-0 u-display-flex" message="松开即可上传" radius={20} onDrop={(paths) => router.startImport(paths, null)}>
       <div className="page files-page" ref={page} onScroll={(e) => { session.scrollTop = e.currentTarget.scrollTop; }}>
         <div className="page-inner" style={{ paddingBottom: selectedDocs.length ? 96 : undefined }}>
           <div className="col gap12">
-            <PageHeader title="文件" crumb={groupFilter && <button type="button" className="no-drag" aria-label={`清除集团筛选：${store.filterName(groupFilter)}`}
-              title="清除集团筛选，查看全部归属" onClick={() => router.set("groupFilter", null)}>
-              集团 · {store.filterName(groupFilter)} <Icon name="xmark" size={12} />
-            </button>} stats={[
-              { label: "现行文件", value: scoped.length, unit: "份" },
-              { label: "已过期", value: expiredN, unit: "份", tone: expiredN ? "bad" : undefined },
-              { label: "需处理", value: attention, unit: "份", tone: attention ? "warn" : undefined, onClick: attention ? () => setStatus(2) : undefined },
-              ...(ownerKind !== "person" ? [{ label: "缺件", value: missingCount, unit: "项", tone: missingCount ? "warn" as const : undefined }] : []),
-            ]} subtitle={(list.length === scoped.length ? `${scoped.length} 份现行文件` : `显示 ${list.length} / ${scoped.length} 份`) + (attention ? `，${attention} 份需处理（${[expiredN ? `${expiredN} 份已过期` : "", undated ? `${undated} 份日期待补` : "", attention - expiredN - undated ? `${attention - expiredN - undated} 份快到期或需更新` : ""].filter(Boolean).join("、")}）` : "，都在有效期内") + "。把文件或文件夹拖进窗口即可加入待整理。"}>
-              <Button kind="primary" icon="square.and.arrow.up" title="支持 PDF、DOCX、XLSX 和照片，也可以拖入文件夹" onClick={() => void router.chooseFiles(null)}>加入待整理</Button>
+            <PageHeader title="文件" subtitle={list.length === scoped.length ? `${scoped.length} 份` : `显示 ${list.length} / ${scoped.length} 份`}>
+              <Button kind="primary" icon="square.and.arrow.up" title={`上传文件（${shortcutLabel("I")}）· 支持 PDF、DOCX、XLSX 和照片，也可以拖入文件夹`} onClick={() => void router.chooseFiles(null)}>上传文件</Button>
             </PageHeader>
             <FilesTabs count={scoped.length} />
           </div>
+          {/* beta.19 FilterBar：品牌筛选与待办页同一套胶囊，代替原来的面包屑清除按钮 */}
+          {/* rc.10（P2）：与公司总览、股权结构共用同一个品牌筛选（放不下收进“+N”，当前品牌始终可见） */}
+          {store.data.groups.length > 0 && <div className="files-brand-filter"><GroupFilter /></div>}
+          <StickyBar label="筛选文件" headFor=".files-page table.files-table">
           <div className={`files-toolbar ${filter === 1 ? "with-horizon" : ""}`}>
             <div className="files-toolbar-main">
               <FilesOwnerPicker owners={owners} value={scope} onChange={changeScope} onClear={() => changeScope(browse.broadScope)} />
@@ -368,7 +368,7 @@ function DocumentsView() {
             <div className="files-toolbar-tools">
               <div className="search files-search" title="搜索文件（Ctrl/⌘ F）">
                 <Icon name="magnifyingglass" size={14} />
-                <input ref={search} className="field" aria-label="搜索文件" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索类型、公司、人员或文件名" />
+                <input ref={search} className="field" aria-label="搜索文件" title={`搜索（${shortcutLabel("F")}）`} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索类型、公司、人员或文件名" />
                 {query && <button type="button" className="files-query-clear" aria-label="清除文件搜索"
                   onClick={() => { setQuery(""); search.current?.focus({ preventScroll: true }); }}><Icon name="xmark" size={12} /></button>}
               </div>
@@ -377,26 +377,28 @@ function DocumentsView() {
                 onClick={() => changeGroupExpansion(visibleOwnerKeys, list, !allGroupsOpen)}>{allGroupsOpen ? "全部折叠" : "全部展开"}</Button>}
             </div>
           </div>
+          </StickyBar>
           {pending && !router.isImportOpen && (
-            <div className="row gap12 card" style={{ padding: "12px 16px" }} aria-label={`上次导入还有 ${pendingRemaining(pending)} 份文件未完成`}>
-              <span className="amber-text" style={{ width: 32, height: 32, borderRadius: "50%", background: "var(--band)", display: "grid", placeItems: "center", flex: "none" }}><Icon name="tray.and.arrow.down" /></span>
-              <div className="col grow" style={{ gap: 2, minWidth: 0 }}>
-                <span className="t-row">上次导入还有 {pendingRemaining(pending)} 份文件未完成</span>
-                <span className="t-meta muted ellipsis">识别结果和你的修改都已保存（{snapshotTitle(pending.savedAt)}），继续时不需要重新识别。</span>
-              </div>
-              <Button kind="quiet" size="small" onClick={() => store.discardPendingImport()}>放弃</Button>
-              <Button size="small" onClick={() => router.open({ kind: "resumeImport" })}>继续</Button>
+            <div aria-label={`上次导入还有 ${pendingRemaining(pending)} 份文件未完成`}>
+              {/* beta.20 Notice：与公司页提示同一组件；只露“继续”，放弃进 … */}
+              <Note tone="warn" icon="tray.and.arrow.down" action={<span className="row gap4 note-action">
+                <Button size="small" onClick={() => router.open({ kind: "resumeImport" })}>继续导入</Button>
+                <ActionMenu icon="ellipsis" ariaLabel="未完成导入的更多操作" size="small" kind="quiet" showsChevron={false} align="end" entries={[item("放弃这次导入", "trash", () => store.discardPendingImport(), { destructive: true })]} />
+              </span>}>
+                <b>上次导入还有 {pendingRemaining(pending)} 份文件未完成</b>
+                <span className="muted">识别结果和你的修改都已保存（{snapshotTitle(pending.savedAt)}），继续时不需要重新识别。</span>
+              </Note>
             </div>
           )}
-          {!store.data.documents.length ? <div className="card"><EmptyStateView symbol="doc.on.doc" title="还没有文件" message="把 PDF、DOCX、XLSX、照片或按公司分好的文件夹拖进窗口，Charter 会识别类型、公司和日期，你确认后才归档。" actionTitle="导入文件" action={() => void router.chooseFiles(null)} /></div>
+          {!store.data.documents.length ? <div className="card"><EmptyStateView symbol="doc.on.doc" art="folder" title="还没有文件" message="把文件或文件夹拖进来，Charter 识别类型、公司和日期，你确认后才归档。" actionTitle="导入文件" action={() => void router.chooseFiles(null)} /></div>
             : !list.length ? <div className="card">{empty()}</div>
               : filter === 1 || filter === 3 ? section(filter === 1 ? "按到期日排列" : "最近 30 天添加", null, list)
-                : <div className="files-owner-groups">{grouped.map((g) => section(g.name, g.owner, g.docs))}</div>}
+                : <div className="files-owner-groups">{!grid && <table className="table files-table files-table-grouped files-shared-head" aria-hidden><colgroup><col className="u-width-52px" /><col /><col className="u-width-132px" /><col className="u-width-132px" /><col className="u-width-168px" /><col className="u-width-132px" /></colgroup><thead className="files-table-head-once"><tr><th />{th("type", "文件")}{th("issue", "签发")}{th("expiry", "到期")}{th("status", "状态")}<th /></tr></thead></table>}{grouped.map((g) => section(g.name, g.owner, g.docs))}</div>}
         </div>
       </div>
       {selectedDocs.length > 0 && (
-        <div className="row gap8 floating appear" style={{ position: "absolute", left: "50%", bottom: 24, transform: "translateX(-50%)", height: 48, padding: "0 10px", borderRadius: "var(--r-full)", zIndex: 4 }}>
-          <span className="num" style={{ fontSize: 13, fontWeight: 600, padding: "0 4px 0 8px" }}>已选 {selectedDocs.length} 份</span>
+        <div className="row gap8 floating appear u-position-absolute u-left-50pct u-bottom-24px u-transform-translateX-50pct u-height-48px u-padding-0-10px u-border-radius-r-full u-z-index-4">
+          <span className="num u-font-size-fs-body u-font-weight-fw-strong u-padding-0-4px-0-8px">已选 {selectedDocs.length} 份</span>
           {selectedDocs.some((d) => !store.fileMissing(d)) && <>
             <Button kind="quiet" size="small" onClick={() => batchOpen(store, selectedDocs)}>打开</Button>
             <Button kind="quiet" size="small" onClick={() => batchOpen(store, selectedDocs, true)}>{revealLabel}</Button>
@@ -425,17 +427,17 @@ const FileCard = memo(function FileCard({ snap, showOwner, selected, extraMenu, 
     item("移到废纸篓…", "trash", () => router.open({ kind: "trashDocs", ids: [d.id] }), { destructive: true }),
   ];
   return (
-    <button className="col gap12 file-card" onClick={(e) => onClick(e, d.id)} onContextMenu={(e) => ctx.open(e, menu())} title={d.originalFileName} aria-label={`${t?.name ?? "文件"}，${freshnessLabel(f)}`} aria-pressed={selected}
-      style={{ padding: 12, borderRadius: "var(--r-tile)", background: "var(--surface)", textAlign: "left", position: "relative", borderColor: selected ? "var(--green)" : undefined }}>
-      <span className="thumb" style={{ height: 172, borderRadius: "var(--r-control)", background: "var(--surface-sunken)", display: "grid", placeItems: "center", width: "100%" }}>
+    <button className="col gap12 file-card u-padding-12px u-border-radius-r-tile u-background-surface u-text-align-left u-position-relative" onClick={(e) => onClick(e, d.id)} onContextMenu={(e) => ctx.open(e, menu())} title={d.originalFileName} aria-label={`${t?.name ?? "文件"}，${freshnessLabel(f)}`} aria-pressed={selected}
+      style={{ borderColor: selected ? "var(--green)" : undefined }}>
+      <span className="thumb u-height-172px u-border-radius-r-control u-background-surface-sunken u-display-grid u-place-items-center u-width-100pct">
         <FileThumb doc={d} alert={freshnessPill(f) === "bad"} width={120} height={150} startDelayMs={120} />
       </span>
-      <span className="col" style={{ gap: 2, minWidth: 0, width: "100%" }}>
+      <span className="col u-gap-2px u-min-width-0 u-width-100pct">
         <span className="t-row ellipsis">{t?.name ?? "文件"}</span>
         <span className="t-micro muted ellipsis">{showOwner ? store.nameOf(d.owner) : d.issueDate ? `${D.long(d.issueDate)}签发` : "缺少签发日期"}</span>
       </span>
       <span className="row"><Pill text={freshnessLabel(f)} kind={freshnessPill(f)} /></span>
-      {selected && <span style={{ position: "absolute", top: 16, right: 16 }}><Icon name="checkmark.circle.fill" size={18} /></span>}
+      {selected && <span className="u-position-absolute u-top-16px u-right-16px"><Icon name="checkmark.circle.fill" size={18} /></span>}
       {ctx.node}{stageNode}
       {reissue && <ReissueRequestSheet owner={d.owner} typeIDs={[d.typeID]} onClose={() => setReissue(false)} />}
     </button>
@@ -452,7 +454,7 @@ const FileTableRow = memo(function FileTableRow({ snap, rowIndex, showOwner, sel
   const same = store.siblingsOf(d);
   const older = store.olderCountOf(d);
   const c = d.owner.kind === "company" ? store.company(d.owner.id) : undefined;
-  const fileName = /^[0-9A-F-]{36}\.[a-z]+$/i.test(d.originalFileName) ? "（无原始文件名）" : d.originalFileName;
+  const fileName = documentLabel(/^[0-9A-F-]{36}\.[a-z]+$/i.test(d.originalFileName) ? { title: d.title, originalFileName: "" } : d, t?.name);
   // 第二行只放类型，便于扫读比较；同类份数、旧版和备注放进悬停提示和详情
   const sub = t?.name ?? "未知类型";
   const subTitle = [sub, same.length > 1 ? `同类 ${same.indexOf(d) + 1}/${same.length} 份` : "", older ? `替代了 ${older} 个旧版` : "", d.notes].filter(Boolean).join("\n");
@@ -461,7 +463,7 @@ const FileTableRow = memo(function FileTableRow({ snap, rowIndex, showOwner, sel
     ...(extraMenu?.() ?? []),
     ...(f.kind === "fileMissing" ? [item("重新定位…", "folder", () => void store.relocateDocument(d))] : [item("打开", "arrow.up.forward.app", () => void store.openDocument(d)),
       item(platform().os === "windows" ? "在资源管理器中显示" : "在访达中显示", "folder", () => void store.revealDocument(d))]),
-    item("归档新版…", "square.and.arrow.up", upload),
+    item("上传新版…", "square.and.arrow.up", upload),
     divider,
     item("移到废纸篓…", "trash", () => router.open({ kind: "trashDocs", ids: [d.id] }), { destructive: true }),
   ];
@@ -469,16 +471,16 @@ const FileTableRow = memo(function FileTableRow({ snap, rowIndex, showOwner, sel
     <tr aria-rowindex={rowIndex} className={selected ? "sel" : ""} tabIndex={0} onClick={(e) => onSelect(e, d.id)} onContextMenu={(e) => ctx.open(e, menu())} aria-selected={selected}
       onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) router.open({ kind: "document", id: d.id }); if (e.key === " " && e.target === e.currentTarget) { e.preventDefault(); onToggle(d.id); } }}>
       <td onClick={(e) => { e.stopPropagation(); onToggle(d.id); }}><Checkbox checked={selected} onChange={() => onToggle(d.id)} ariaLabel={`选择 ${fileName}`} /></td>
-      <td><div className="col" style={{ minWidth: 0, gap: 1 }}><span className="fname name-1" title={d.originalFileName}>{fileName}</span><span className="t-meta muted name-1" title={subTitle}>{sub}</span></div></td>
-      {showOwner && <td className="owner"><span className="row gap6" style={{ minWidth: 0 }}>{c && <span className="v4-code" style={{ width: 24, height: 20, fontSize: 9.5, borderRadius: 6, ...companyTint(store, c.id) }}>{c.jurisdiction}</span>}<span className="name-1" title={store.nameOf(d.owner)}>{store.nameOf(d.owner)}</span></span></td>}
+      <td><div className="col u-min-width-0 u-gap-1px"><span className="fname name-1" title={d.originalFileName}>{fileName}</span>{/* beta.18：副标题和标题相同时不重复显示 */}{sub !== fileName && <span className="t-meta muted name-1" title={subTitle}>{sub}</span>}</div></td>
+      {showOwner && <td className="owner"><span className="row gap6 u-min-width-0">{c && <span className="v4-code u-width-24px u-height-20px u-font-size-fs-nano u-border-radius-radius-xs" style={{ ...companyTint(store, c.id) }}>{badgeText(c.jurisdiction)}</span>}<span className="name-1" title={store.nameOf(d.owner)}>{store.nameOf(d.owner)}</span></span></td>}
       <td className="date num">{d.issueDate ?? <span className="missing-val">未填日期</span>}</td>
       <td className="date num" style={{ color: f.kind === "expired" ? "var(--risk-bad)" : undefined }}>{expiry ?? (d.noExpiry || t?.validity === "permanent" || t?.validity === "untilChanged" ? <span className="muted">长期</span> : <span className="missing-val">未填日期</span>)}</td>
-      <td><span className="row gap4" style={{ flexWrap: "nowrap" }}><StatusTag s={st} /><ExtraTags d={d} t={t} /></span></td>
-      <td onClick={(e) => e.stopPropagation()} style={{ textAlign: "right" }}>
+      <td><span className="row gap4 u-flex-wrap-nowrap">{st.key === "held" ? null : <StatusTag s={st} />}<ExtraTags d={d} t={t} /></span></td>
+      <td className="u-text-align-right" onClick={(e) => e.stopPropagation()}>
         {f.kind === "fileMissing" ? <Button size="small" onClick={() => void store.relocateDocument(d)} title="源文件不在数据文件夹里：选回它现在的位置，Charter 复制一份进来">重新定位…</Button>
           : f.kind === "unknown" ? <Button size="small" onClick={() => router.open({ kind: "document", id: d.id })}>补充日期</Button>
-          : freshnessNeedsAttention(f) ? <Button size="small" onClick={upload} title="类型和归属沿用这份，旧版保留">归档新版</Button>
-            : <Button size="small" onClick={() => void store.openDocument(d)}>打开原件</Button>}
+          : freshnessNeedsAttention(f) ? <Button size="small" onClick={upload} title="类型和归属沿用这份，旧版保留">上传新版</Button>
+            : <button className="link t-meta row-hover-action" onClick={() => void store.openDocument(d)}>打开</button>}
         {ctx.node}{stageNode}
       </td>
     </tr>

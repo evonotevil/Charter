@@ -8,23 +8,31 @@ import "./watermarkTokens.css";
 const icons = {
   date: "calendar", file: "doc.text", company: "building.2", packet: "shippingbox", recipient: "person.crop.circle",
 };
-const label = (part: WMPart) => part.kind === "tag" ? tagLabel(part.tag) : part.text;
-
-export function WatermarkTokens({ parts, onChange }: { parts: WMPart[]; onChange: (parts: WMPart[]) => void }) {
-  const drag = useWatermarkTokenDrag(parts, onChange);
+/** 5.6：通用的“固定标签 + 自定义文字”编辑器。水印和邮件模板共用；邮件模板传入自己的标签表。 */
+export type TokenPart = { kind: "tag"; tag: string } | { kind: "text"; text: string };
+export function WatermarkTokens({ parts: rawParts, onChange: rawChange, tags, tagLabelOf, tagIcon, ariaLabel = "水印文字组成", emptyText = "添加标签或文字" }: {
+  parts: WMPart[] | TokenPart[]; onChange: (parts: any[]) => void;
+  tags?: [string, string][]; tagLabelOf?: (tag: string) => string; tagIcon?: (tag: string) => string | undefined; ariaLabel?: string; emptyText?: string;
+}) {
+  const parts = rawParts as TokenPart[];
+  const onChange = rawChange as (p: TokenPart[]) => void;
+  const label = (part: TokenPart) => part.kind === "tag" ? (tagLabelOf ? tagLabelOf(part.tag) : tagLabel(part.tag as any)) : part.text;
+  const iconOf = (tag: string) => tagIcon ? tagIcon(tag) : (icons as Record<string, string>)[tag];
+  const tagList: [string, string][] = tags ?? (WM_TAGS as unknown as [string, string][]);
+  const drag = useWatermarkTokenDrag(parts as any, onChange as any);
   // 同一个字段或自定义文字允许重复；显示名称和排列位置都不能作为 React key。
-  const keys = useRef(new WeakMap<WMPart, number>());
+  const keys = useRef(new WeakMap<TokenPart, number>());
   const nextKey = useRef(0);
-  const keyFor = (part: WMPart) => {
+  const keyFor = (part: TokenPart) => {
     let key = keys.current.get(part);
     if (key === undefined) { key = nextKey.current++; keys.current.set(part, key); }
     return key;
   };
   const [draft, setDraft] = useState("");
-  const [newPart, setNewPart] = useState<WMPart | null>(null);
+  const [newPart, setNewPart] = useState<TokenPart | null>(null);
   const [inserting, setInserting] = useState(false);
   const insertAnchor = useRef<HTMLSpanElement>(null);
-  const [menuPart, setMenuPart] = useState<WMPart | null>(null);
+  const [menuPart, setMenuPart] = useState<TokenPart | null>(null);
   const menuIndex = menuPart ? parts.indexOf(menuPart) : -1;
   const menuAnchor = useRef<HTMLButtonElement | null>(null);
   const menuBody = useRef<HTMLDivElement>(null);
@@ -40,7 +48,7 @@ export function WatermarkTokens({ parts, onChange }: { parts: WMPart[]; onChange
     if (menuIndex >= 0) menuBody.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
   }, [menuPart, menuIndex]);
 
-  const append = (part: WMPart) => { setNewPart(part); onChange([...parts, part]); };
+  const append = (part: TokenPart) => { setNewPart(part); onChange([...parts, part]); };
   const addText = () => {
     if (draft.trim()) { append({ kind: "text", text: draft.trim() }); setDraft(""); }
   };
@@ -64,7 +72,7 @@ export function WatermarkTokens({ parts, onChange }: { parts: WMPart[]; onChange
   };
 
   return <div className="col gap8">
-    <div ref={drag.containerRef} className="wm-tokens" role="group" aria-label="水印文字组成" onClickCapture={drag.onClickCapture}>
+    <div ref={drag.containerRef} className="wm-tokens" role="group" aria-label={ariaLabel} onClickCapture={drag.onClickCapture}>
       {drag.order.map((i) => {
         const part = parts[i], name = label(part);
         return <span key={keyFor(part)} data-wm-index={i}
@@ -80,7 +88,7 @@ export function WatermarkTokens({ parts, onChange }: { parts: WMPart[]; onChange
                 e.preventDefault(); move(i, e.key === "ArrowLeft" ? -1 : 1, e.currentTarget);
               } else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remove(i); }
             }}>
-            {part.kind === "tag" && <Icon name={icons[part.tag]} size={14} />}
+            {part.kind === "tag" && iconOf(part.tag) && <Icon name={iconOf(part.tag)!} size={14} />}
             <span className="ellipsis">{name}</span>
           </button>
           <button type="button" className="wm-token-remove" aria-label={`移除 ${name}`} data-tip="移除" onClick={() => remove(i)}>
@@ -88,7 +96,7 @@ export function WatermarkTokens({ parts, onChange }: { parts: WMPart[]; onChange
           </button>
         </span>;
       })}
-      {!parts.length && <span className="t-meta muted">添加标签或文字</span>}
+      {!parts.length && <span className="t-meta muted">{emptyText}</span>}
     </div>
 
     <Popover anchor={menuAnchor} open={menuIndex >= 0 && drag.dragIndex === null} onClose={closeMenu} minWidth={196}>
@@ -110,12 +118,12 @@ export function WatermarkTokens({ parts, onChange }: { parts: WMPart[]; onChange
       </div>
     </Popover>
     <div className="row gap8">
-      <span ref={insertAnchor} style={{ display: "inline-flex" }}><Button size="small" icon="plus" onClick={() => setInserting(true)}>插入标签</Button></span>
-      <TextField value={draft} onChange={setDraft} placeholder="自定义文字，回车添加" onEnter={addText} style={{ flex: 1, minWidth: 0 }} />
+      <span className="u-display-inline-flex" ref={insertAnchor}><Button size="small" icon="plus" onClick={() => setInserting(true)}>插入字段</Button></span>
+      <TextField className="u-flex-1 u-min-width-0" value={draft} onChange={setDraft} placeholder="自定义文字，回车添加" onEnter={addText} />
       <Button size="small" disabled={!draft.trim()} onClick={addText}>添加</Button>
     </div>
     <Popover anchor={insertAnchor} open={inserting} onClose={() => setInserting(false)} minWidth={180}>
-      <MenuList close={() => setInserting(false)} entries={WM_TAGS.map(([tag, title]) => ({ kind: "item" as const, title, action: () => append({ kind: "tag", tag }) }))} />
+      <MenuList close={() => setInserting(false)} entries={tagList.map(([tag, title]) => ({ kind: "item" as const, title, action: () => append({ kind: "tag", tag }) }))} />
     </Popover>
   </div>;
 }

@@ -32,7 +32,19 @@ export const normPerson = (r: Raw): Person =>
  */
 function migrateProvenance<T extends Raw>(r: T): T {
   if (r.verified !== undefined) return r;
+  // rc.7（P0）：4.4 起写入的记录都有 recordedOn。没有 verified 但有 recordedOn 的是新版本漏写了字段，不是旧数据：
+  // 只补上 verified:false，保留原来的生效日期。
+  if (r.recordedOn) return { ...r, verified: false };
   return { ...r, verified: false, migrated: true, asOf: r.asOf ?? r.from, from: undefined };
+}
+
+/**
+ * rc.10（P0）：旧版本误迁移、生效日被清空的新记录（有 recordedOn、标了 migrated、原日期被挪进 asOf）：
+ * 只标记 fromNeedsReview（界面显示“日期缺失 · 请补填”），不从历史推断任何日期。
+ * 原本就是“未知”的记录（没有 asOf）保持原样，不打标记。只改内存里的显示标记，不改日期本身。
+ */
+export function flagLostDates<T extends Raw>(list: T[]): T[] {
+  return list.map((r) => (r.migrated && r.recordedOn && !r.from && r.asOf && !r.fromNeedsReview ? ({ ...r, fromNeedsReview: true } as T) : r));
 }
 
 export const normHolding = (r: Raw): Holding =>

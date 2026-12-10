@@ -10,6 +10,8 @@ export const uuid = () => crypto.randomUUID().toUpperCase();
 export interface Jurisdiction {
   code: string;
   name: string;
+  /** 5.6：徽章简称，最多 3 个字符；与代码分开存，代码建好后不变。 */
+  short?: string;
   timeZone: string;
   entityForms: string[];
 }
@@ -105,7 +107,7 @@ export interface Evidence { documentID: string; page?: string; note?: string }
  * - recordedOn：录入日期（自动）
  * - verified：已核实（必须有 evidence）；false = 待核实
  */
-export interface Provenance { asOf?: Day; recordedOn?: Day; verified?: boolean; evidence?: Evidence; migrated?: boolean }
+export interface Provenance { asOf?: Day; recordedOn?: Day; verified?: boolean; evidence?: Evidence; migrated?: boolean; /** rc.7：被误迁移、无法从变更历史恢复的生效日，等用户补填 */ fromNeedsReview?: boolean }
 
 export interface Holding extends Provenance {
   id: string;
@@ -169,6 +171,8 @@ export const newParty = (name: string): Party => ({
 export interface Document {
   id: string;
   typeID: string;
+  /** 5.6：文件标题（例如「执行人辞任书 · Jane Doe」）。没有时显示原始文件名，再没有时显示类型名。 */
+  title?: string;
   owner: NodeRef;
   issueDate?: Day;
   expiryDate?: Day;
@@ -198,7 +202,7 @@ export interface Document {
 // MARK: 待整理与废纸篓（5.3）
 
 export type InboxCategory = "company" | "person" | "evidence" | "irrelevant";
-export const inboxCategoryLabel: Record<InboxCategory, string> = { company: "公司文件", person: "个人文件", evidence: "任职证据", irrelevant: "无关文件" };
+export const inboxCategoryLabel: Record<InboxCategory, string> = { company: "公司文件", person: "个人文件", evidence: "任职依据", irrelevant: "无关文件" };
 /** 待整理队列里的一份文件：已复制到数据文件夹 inbox/，还没进正式档案。 */
 export interface InboxItem {
   id: string;
@@ -321,7 +325,16 @@ export interface ChangeRecord {
   /** 4.4：生效日期未知时为 true，effectiveOn 退回资料截至日期或录入日期，只用于排序。 */
   effectiveUnknown?: boolean;
   asOf?: Day;
+  /** beta.10：只是更正录错的资料（公司页上直接改）。不生成申报，也不标记文件需要更新。 */
+  correction?: boolean;
+  /** beta.10：未来生效的公司资料变更。到生效日才写入公司，之前公司页显示现状。 */
+  pending?: { field: PendingField; value: unknown };
+  /** beta.10：这笔变更实际写入或改动的持股、任职。改日期时只动这些。 */
+  links?: { holdings: string[]; appointments: string[] };
+  /** 未来生效的变更已经写入公司的日期。 */
+  appliedOn?: Day;
 }
+export type PendingField = "name" | "registeredAddress" | "fiscalYearEnd" | "status" | "defaultPartyID";
 
 // MARK: 共享设置
 
@@ -337,7 +350,12 @@ export interface SharedSettings {
   complianceEnabled?: boolean;
   /** 5.3 材料范围方案。 */
   scopePresets?: { id: string; name: string; kind: "company" | "person"; plan: Record<string, Custody> }[];
+  /** 5.6 邮件模板：主题和正文里用 {公司名} 这样的标签，生成时替换。 */
+  mailTemplates?: MailTemplate[];
+  defaultMailTemplateID?: string;
+  mailSignature?: string;
 }
+export interface MailTemplate { id: string; name: string; subject: string; body: string }
 export const defaultSettings = (): SharedSettings => ({
   reminderDays: [30, 7, 1], calendarEnabled: true, calendarName: "Charter", notificationHour: 9, notificationMinute: 0,
 });
@@ -475,6 +493,8 @@ export interface PacketWatermark {
 
 /** 5.5：材料包发送记录。每次生成材料包记一条。 */
 export interface SendRecord {
+  /** beta.10：导出 ≠ 发送。用户确认真的发出去后才记发送日期。 */
+  sentOn?: Day;
   /** 5.5.5：当次是否清除文件信息（与水印无关）。 */
   stripMeta?: boolean;
   id: string;
@@ -644,7 +664,7 @@ export const pendingTypeIDs = (r: DocumentRequest) => {
   return r.typeIDs.filter((t) => !got.has(t));
 };
 
-// MARK: 集团
+// MARK: 品牌
 
 export interface CorporateGroup {
   id: string;
@@ -657,10 +677,11 @@ export interface CorporateGroup {
   /** Charter 4：品牌色标。 */
   color?: string;
 }
-/** 集团颜色（5.3）：不含红、琥珀、绿——这三种只表示状态（过期、快到期、正常），避免把集团误读成风险。 */
+/** 品牌颜色（5.3）：不含红、琥珀、绿——这三种只表示状态（过期、快到期、正常），避免把品牌误读成风险。 */
+// beta.31（规范 20）：按正常视觉和红色 / 绿色 / 蓝色三种色弱模拟，任意两色 ΔE ≥ 10.9（原来最低 5.2）；第一色不变
 export const brandPalette = [
-  "#4F7CF7", "#7A5AF0", "#3AA0C9", "#B05CD6", "#2F4FB5", "#5C6B80",
-  "#178F9F", "#8E4E8A", "#8A6D4E", "#4A7A9C", "#6B5BA8", "#4B4B57",
+  "#4F7CF7", "#248580", "#3AA0C9", "#B05CD6", "#2F4FB5", "#D159B0",
+  "#3A2CB4", "#8E4E8A", "#8A6D4E", "#534898", "#4E3874", "#6F2E5A",
 ];
 /** 看起来像状态色（饱和的红、橙、黄、绿）的颜色。 */
 export function isStatusLike(hex: string): boolean {
@@ -695,3 +716,16 @@ export function latinPad(s: string): string {
 /** 只在一侧补空格：名称前面紧挨着中文、后面是标点或句末时用 latinPadStart，反之用 latinPadEnd。 */
 export function latinPadStart(s: string): string { return s && /[A-Za-z0-9.]/.test(s[0]) ? " " + s : s; }
 export function latinPadEnd(s: string): string { return s && /[A-Za-z0-9.]/.test(s[s.length - 1]) ? s + " " : s; }
+
+/** 5.6：列表里文件的主名称。 */
+export function documentLabel(d: Pick<Document, "title" | "originalFileName">, typeName?: string): string {
+  const t = d.title?.trim();
+  if (t) return t;
+  const f = (d.originalFileName ?? "").trim().replace(/\.[A-Za-z0-9]{1,5}$/, "");
+  // 早期版本把原文件名存成内部 UUID，这种名字对人没有意义，退回类型名。
+  const opaque = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(f);
+  return (!opaque && f) || typeName || "未命名文件";
+}
+
+/** beta.20：持股或任职“有依据”——附了依据文件；4.3 及以前手动标过已核实的旧记录也算。界面不再单独显示“核实”。 */
+export const hasBasis = (x: { evidence?: unknown; verified?: boolean }) => !!x.evidence || !!x.verified;

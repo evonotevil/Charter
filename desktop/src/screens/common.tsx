@@ -11,7 +11,7 @@ import {
   scheduleKindLabel, scheduleKinds, sourceKinds, partyKindLabel, typeAppliesTo,
 } from "../domain/models";
 import { type Freshness, type Obligation, daysLeft, expiryLabel, expiryOf, freshnessLabel, freshnessNeedsAttention, obligationStatus } from "../domain/engine";
-import { type ArchiveState, archiveStateLabel } from "../domain/models";
+import { type ArchiveState, archiveStateLabel, archiveItemName, hasFile } from "../domain/models";
 import { useApp, useAppContext } from "../state/hooks";
 import type { Store } from "../state/store";
 import { type StagedFile, commitStaged, discardStaged, stage } from "../state/actions";
@@ -78,7 +78,7 @@ export function KitStepper({ value, onChange, min, max, unit }: { value: number;
   return (
     <div className="row gap6">
       <Button kind="quiet" size="small" icon="minus" disabled={value <= min} onClick={() => onChange(clamp(value - 1))} ariaLabel="减少" />
-      <input className="field num" style={{ width: 72, textAlign: "right" }} value={text} onChange={(e) => setText(e.target.value)}
+      <input className="field num u-width-72px u-text-align-right" value={text} onChange={(e) => setText(e.target.value)}
         onBlur={() => { const n = parseInt(text, 10); if (Number.isFinite(n)) onChange(clamp(n)); else setText(String(value)); }} />
       <Button kind="quiet" size="small" icon="plus" disabled={value >= max} onClick={() => onChange(clamp(value + 1))} ariaLabel="增加" />
       {unit && <span className="muted">{unit}</span>}
@@ -192,7 +192,7 @@ export function ArchiveConfirmSheet({ file, onClose }: { file: StagedFile; onClo
     if (r.jurisdiction && r.jurisdiction !== target.jurisdiction) conflicts.push(`文件像是${store.jurisdictionName(r.jurisdiction)}的材料，目标公司在${store.jurisdictionName(target.jurisdiction)}。`);
   }
   const current = owner && typeID ? store.data.documents.find((d) => sameRef(d.owner, owner) && d.typeID === typeID && !d.supersededBy && !((d.issueDate ?? store.today) > (issued ?? store.today))) : undefined;
-  const canConfirm = !working && typeChoices.some((t) => t.id === typeID) && !!owner && (!conflicts.length || ack);
+  const canConfirm = !working && !file.duplicateOf && typeChoices.some((t) => t.id === typeID) && !!owner && (!conflicts.length || ack);
   const ownerOptions: [NodeRef | null, string][] = [...store.data.companies.map((c) => [ref("company", c.id), c.name] as [NodeRef, string]),
     ...store.data.people.map((p) => [ref("person", p.id), `人员：${p.name}`] as [NodeRef, string])];
   const confirm = async () => {
@@ -205,7 +205,7 @@ export function ArchiveConfirmSheet({ file, onClose }: { file: StagedFile; onClo
     finally { setWorking(false); }
   };
   const card = (title: string, date: Day | undefined, name: string) => (
-    <div className="col gap4 grow" style={{ padding: 12, background: "var(--surface)", borderRadius: "var(--r-control)" }}>
+    <div className="col gap4 grow u-padding-12px u-background-surface u-border-radius-r-control u-min-width-0 u-flex-basis-0">
       <span className="t-meta muted">{title}</span><span className="t-row ellipsis">{name}</span>
       <span className="t-meta muted">{date ? `${D.long(date)}签发` : "签发日期未知"}</span>
     </div>
@@ -218,18 +218,31 @@ export function ArchiveConfirmSheet({ file, onClose }: { file: StagedFile; onClo
           <Button onClick={onClose} disabled={working}>取消</Button>
           <Button kind="primary" onClick={confirm} disabled={!canConfirm}>{working ? "正在归档…" : "确认归档"}</Button>
         </>}>
-        <div className="col" style={{ gap: 18, opacity: working ? .6 : 1, pointerEvents: working ? "none" : undefined }}>
-          {!file.recognition.typeID && !file.recognition.issueDate && <div className="row gap6 muted"><Icon name="info.circle" />这份文件没有被自动识别。请手动选择类别和日期。</div>}
-          <FormGroup title="这份文件将归档为">
-            <FieldRow label="文件"><span className="ellipsis" title={file.originalName}>{file.originalName}</span></FieldRow>
-            <FieldRow label="归属"><SelectField describe={(r) => refInfo(store, r)} options={ownerOptions} value={owner} onChange={setOwner} minWidth={280} /></FieldRow>
-            <FieldRow label="材料类别"><SelectField options={typeChoices.map((t) => [t.id, t.name] as [string, string])} value={typeID} onChange={(v) => { setTypeID(v); setAck(false); }} placeholder="请选择（未识别）" minWidth={280} /></FieldRow>
-            <FieldRow label="签发日期" hint={issued ? undefined : "尚未填写签发日期，建议补充。"}><DateField value={issued} onChange={setIssued} /></FieldRow>
-            <FieldRow label="到期日期" hint="填写到期日后，Charter 会按设置中的天数提前提醒；留空则按条目的有效期规则判断。"><DateField value={expiry} onChange={setExpiry} placeholder="可留空" relativeTo={issued} /></FieldRow>
-            <FieldRow label="备注"><TextField value={note} onChange={setNote} placeholder="可选" /></FieldRow>
-          </FormGroup>
+        <div className="col u-gap-18px" style={{ opacity: working ? .6 : 1, pointerEvents: working ? "none" : undefined }}>
+          {file.duplicateOf && <Note tone="warn">{`这份文件和已归档的“${store.docType(file.duplicateOf.typeID)?.name ?? "文件"}”内容完全相同，不需要再归档。`}</Note>}
+          {conflicts.length > 0 && (
+            <FormGroup title="请核对">
+              {conflicts.map((c, i) => <div key={i} className="row gap6 amber-text"><Icon name="exclamationmark.triangle.fill" />{c}</div>)}
+              {ack ? <div className="row gap8"><Icon name="checkmark" size={12} /><span>已确认仍归到 {target?.name}</span><button className="link t-meta" onClick={() => setAck(false)}>改选</button></div>
+              : <div className="row gap8 wrap">
+                {file.recognition.companyID && file.recognition.companyID !== target?.id && store.company(file.recognition.companyID) &&
+                  <Button kind="primary" size="small" onClick={() => setOwner(ref("company", file.recognition.companyID!))}>改归到 {store.company(file.recognition.companyID)!.name}</Button>}
+                <Button size="small" onClick={() => setAck(true)}>仍归到 {target?.name ?? "这里"}</Button>
+              </div>}
+            </FormGroup>
+          )}
+          {current && !file.replaces && (
+            <FormGroup title="会替换现行版本">
+              <div className="row start gap16">
+                {card("现行版本", current.issueDate, current.originalFileName ?? store.docType(current.typeID)?.name ?? "文件")}
+                <span className="muted u-padding-top-28px"><Icon name="arrow.right" /></span>
+                {card("待归档文件", issued, file.originalName)}
+              </div>
+              {!issued && <div className="row gap6 amber-text"><Icon name="exclamationmark.triangle.fill" />待归档文件没有签发日期，无法判断哪一份更新。请补上日期，或勾选“另存为一份”。</div>}
+            </FormGroup>
+          )}
           {current && (
-            <div className="row baseline gap12" style={{ padding: "0 4px" }}>
+            <div className="row baseline gap12 u-padding-0-4px">
               <span className="t-meta muted grow">{versionNotice(current, keepBoth)}</span>
               <Checkbox checked={keepBoth} onChange={setKeepBoth} title="勾选后不替换现有版本，两份都保留为现行文件"><span className="t-meta">另存为一份</span></Checkbox>
             </div>
@@ -241,17 +254,29 @@ export function ArchiveConfirmSheet({ file, onClose }: { file: StagedFile; onClo
             <FormGroup title="新旧版本">
               <div className="row start gap16">
                 {card("旧版（保留）", file.replaces.issueDate, file.replaces.originalFileName)}
-                <span className="muted" style={{ paddingTop: 28 }}><Icon name="arrow.right" /></span>
+                <span className="muted u-padding-top-28px"><Icon name="arrow.right" /></span>
                 {card("待归档文件", issued, file.originalName)}
               </div>
             </FormGroup>
           )}
-          {conflicts.length > 0 && (
-            <FormGroup title="请核对">
-              {conflicts.map((c, i) => <div key={i} className="row gap6 amber-text"><Icon name="exclamationmark.triangle.fill" />{c}</div>)}
-              <Checkbox checked={ack} onChange={setAck}>我已核对，仍归到这里</Checkbox>
-            </FormGroup>
-          )}
+          {!file.recognition.typeID && !file.recognition.issueDate && <div className="row gap6 muted"><Icon name="info.circle" />这份文件没有被自动识别。请手动选择类别和日期。</div>}
+          <FormGroup title="这份文件将归档为">
+            <FieldRow label="文件"><span className="ellipsis" title={file.originalName}>{file.originalName}</span></FieldRow>
+            <FieldRow label="归属"><SelectField describe={(r) => refInfo(store, r)} options={ownerOptions} value={owner} onChange={setOwner} minWidth={280} /></FieldRow>
+            <FieldRow label="这是哪一份">{(() => {
+              const list = target ? store.archive(target).filter((i) => i.custody !== "na" && typeChoices.some((t) => t.id === i.typeID)) : [];
+              const others = typeChoices.filter((t) => !list.some((i) => i.typeID === t.id));
+              return <div className="col gap8 u-align-items-stretch">
+                {list.length > 0 && <div className="row gap6 wrap">{list.map((i) => { const on = typeID === i.typeID; const held = hasFile(i.state); return (
+                  <button key={i.typeID} type="button" className={`choice-chip ${on ? "on" : ""}`} aria-pressed={on} onClick={() => { setTypeID(i.typeID); setAck(false); }}>
+                    {archiveItemName(i)}{!held && <span className="chip-note">缺</span>}</button>); })}</div>}
+                <span className="t-meta muted">{list.length ? `上面是${target!.name}常备清单里的文件；都不是的话，从“其他类型”里选。` : "选择文件类型。"}</span>
+                <SelectField options={others.map((t) => [t.id, t.name] as [string, string])} value={list.some((i) => i.typeID === typeID) ? "" : typeID} onChange={(v) => { setTypeID(v); setAck(false); }} placeholder={list.length ? "其他类型…" : "请选择"} minWidth={280} />
+              </div>; })()}</FieldRow>
+            <FieldRow label="签发日期" hint={issued ? undefined : "尚未填写签发日期，建议补充。"}><DateField value={issued} onChange={setIssued} /></FieldRow>
+            <FieldRow label="到期日期" hint="填写到期日后，Charter 会按设置中的天数提前提醒；留空则按文件类型的有效期规则判断。"><DateField value={expiry} onChange={setExpiry} placeholder="可留空" relativeTo={issued} /></FieldRow>
+            <FieldRow label="备注"><TextField value={note} onChange={setNote} placeholder="可选" /></FieldRow>
+          </FormGroup>
           {error && <div className="row gap6 amber-text"><Icon name="exclamationmark.triangle.fill" />{error}</div>}
         </div>
       </SheetScaffold>
@@ -323,7 +348,7 @@ export function NextStepControls({ o, large = true, emphasized = true }: { o: Ob
     body = r ? <Button size={size} onClick={() => void store.openDocument(r)}>查看回执</Button>
       : <span className="muted">已完成{o.record?.completedOn ? `于 ${D.short(o.record.completedOn)}` : ""}</span>;
   }
-  return <div className="row gap8" style={{ flex: "none" }}>{body}{stageNode}</div>;
+  return <div className="row gap8 u-flex-none">{body}{stageNode}</div>;
 }
 
 export function obligationMenu(store: Store, router: ReturnType<typeof useApp>["router"], o: Obligation): MenuEntry[] {
@@ -336,16 +361,15 @@ export function ObligationRow({ o, detail, emphasize, onTap }: { o: Obligation; 
   const ctx = useContextMenu();
   const left = daysLeft(o, store.today);
   return (
-    <button className="row gap12 hover-band tk" onClick={onTap} onContextMenu={(e) => ctx.open(e, obligationMenu(store, router, o))}
-      style={{ padding: "0 12px", height: 62, borderRadius: "var(--r-row)", width: "100%", textAlign: "left" }}>
+    <button className="row gap12 hover-band tk u-padding-0-12px u-height-62px u-border-radius-r-row u-width-100pct u-text-align-left" onClick={onTap} onContextMenu={(e) => ctx.open(e, obligationMenu(store, router, o))}>
       <TicketStub due={o.due} today={store.today} />
       <JurisdictionBadge code={o.company.jurisdiction} size={38} tint={companyTint(store, o.company.id)} />
-      <span className="col grow" style={{ gap: 2 }}>
+      <span className="col grow u-gap-2px">
         <span className="row gap6"><span className="t-row ellipsis">{o.rule.name}</span><TrustBadge trust={store.trust(o)} /></span>
         <span className="t-meta ellipsis" style={{ color: emphasize ? "var(--amber-text)" : "var(--muted)" }}>{detail}</span>
       </span>
-      <span className="col" style={{ alignItems: "flex-end", gap: 2 }}>
-        <span className="num" style={{ fontSize: 15, fontWeight: 600, color: left < 0 ? "var(--danger)" : left <= 7 ? "var(--amber-text)" : "var(--ink)" }}>{left < 0 ? `逾期 ${-left} 天` : `${left} 天`}</span>
+      <span className="col u-align-items-flex-end u-gap-2px">
+        <span className="num u-font-size-fs-subtitle u-font-weight-fw-strong" style={{ color: left < 0 ? "var(--danger)" : left <= 7 ? "var(--amber-text)" : "var(--ink)" }}>{left < 0 ? `逾期 ${-left} 天` : `${left} 天`}</span>
         <span className="t-meta muted">{D.display(o.due, store.today)}</span>
       </span>
       <Icon name="chevron.right" size={11} className="muted" />
@@ -395,12 +419,12 @@ export function FileThumb({ doc, alert, width = 34, height = 42, startDelayMs = 
     };
   }, [key, path, width, visible, startDelayMs]);
   const frame = { width, height, borderRadius: 6, flex: "none", boxShadow: `0 2px 6px rgba(0,0,0,.12), 0 0 0 ${alert ? 1.5 : 0.5}px ${alert ? "var(--danger)" : "rgba(0,0,0,.12)"}` } as const;
-  if (src === undefined && width >= 80) return <span ref={box} style={{ display: "inline-flex" }}><Skeleton width={width} height={height} /></span>;
+  if (src === undefined && width >= 80) return <span className="u-display-inline-flex" ref={box}><Skeleton width={width} height={height} /></span>;
   if (src) return <img src={src} alt="" decoding="async" style={{ ...frame, objectFit: "cover", objectPosition: "top", background: "#fff" }} />;
   return (
     <span ref={box} className="col" style={{ ...frame, background: "var(--surface)", padding: 7 * (width / 36), gap: 3 * (width / 36), alignItems: "flex-start" }}>
-      <span style={{ width: 14 * (width / 36), height: 3, borderRadius: 2, background: alert ? "var(--danger)" : "var(--ink)" }} />
-      {[0.9, 0.7, 0.84].map((w, i) => <span key={i} style={{ width: 22 * w * (width / 36), height: 2, borderRadius: 2, background: "color-mix(in srgb, var(--muted) 30%, transparent)" }} />)}
+      <span className="u-height-3px u-border-radius-2px" style={{ width: 14 * (width / 36), background: alert ? "var(--danger)" : "var(--ink)" }} />
+      {[0.9, 0.7, 0.84].map((w, i) => <span className="u-height-2px u-border-radius-2px u-background-muted-30" key={i} style={{ width: 22 * w * (width / 36) }} />)}
     </span>
   );
 }
@@ -440,30 +464,30 @@ export function DocumentRow({ d, showOwner = true, extraMenu, selected, onSelect
   ];
   return (
     // 5.4.1：行内主按钮（打开详情）与右侧操作按钮并列，不再“按钮里套按钮”
-    <div className="row hover-band" onContextMenu={(e) => ctx.open(e, menu)}
-      style={{ gap: FileColumns.spacing, padding: "0 16px", minHeight: 60, borderRadius: "var(--r-row)", background: selected ? "color-mix(in srgb, var(--lime) 30%, transparent)" : undefined }}>
-      <button type="button" className="row row-main grow" aria-pressed={onSelect ? !!selected : undefined}
+    <div className="row hover-band u-padding-0-16px u-min-height-60px u-border-radius-r-row" onContextMenu={(e) => ctx.open(e, menu)}
+      style={{ gap: FileColumns.spacing, background: selected ? "color-mix(in srgb, var(--lime) 30%, transparent)" : undefined }}>
+      <button type="button" className="row row-main grow u-min-height-60px u-min-width-0 u-text-align-left" aria-pressed={onSelect ? !!selected : undefined}
         onClick={(e) => (onSelect ? onSelect(e) : router.open({ kind: "document", id: d.id }))}
         onDoubleClick={() => router.open({ kind: "document", id: d.id })}
-        style={{ gap: FileColumns.spacing, minHeight: 60, minWidth: 0, textAlign: "left" }}
+        style={{ gap: FileColumns.spacing }}
         aria-label={`${t?.name ?? "文件"}，${store.nameOf(d.owner)}，${freshnessLabel(f)}`}>
-      <div className="row gap12 grow" style={{ minWidth: 0 }}>
+      <div className="row gap12 grow u-min-width-0">
         <FileThumb doc={d} alert={freshnessPill(f) === "bad"} />
-        <div className="col grow" style={{ gap: 2 }}>
-          <span className="ellipsis" style={{ fontSize: 15, fontWeight: 600 }}>{t?.name ?? "文件"}</span>
-          <span className="row gap6 muted" style={{ fontSize: 12 }}>
+        <div className="col grow u-gap-2px">
+          <span className="ellipsis u-font-size-fs-subtitle u-font-weight-fw-strong">{t?.name ?? "文件"}</span>
+          <span className="row gap6 muted u-font-size-fs-small">
             {showOwner ? <>
-              {owner && <span style={{ fontSize: 12, fontWeight: 700, padding: "0 5px", height: 16, lineHeight: "16px", borderRadius: 5, background: "var(--band)", color: "var(--ink)" }}>{owner.jurisdiction}</span>}
+              {owner && <span className="u-font-size-fs-small u-font-weight-fw-strong u-padding-0-5px u-height-16px u-line-height-16px u-border-radius-radius-xs u-background-band u-color-ink">{owner.jurisdiction}</span>}
               <span className="ellipsis">{store.nameOf(d.owner)}</span>
             </> : <span className="ellipsis">{sub}</span>}
           </span>
         </div>
       </div>
-      <span style={{ width: FileColumns.state, flex: "none" }}><Pill text={freshnessLabel(f)} kind={freshnessPill(f)} /></span>
-      <span className="num" style={{ width: FileColumns.date, flex: "none", fontSize: 13, color: d.issueDate ? "var(--ink)" : "var(--muted)" }}>{d.issueDate ?? "—"}</span>
-      <span className="num" style={{ width: FileColumns.date, flex: "none", fontSize: 13, color: freshnessPill(f) === "bad" && expiry ? "var(--danger)" : expiry ? "var(--ink)" : "var(--muted)" }}>{expiryLabel(d, t)}</span>
+      <span className="u-flex-none" style={{ width: FileColumns.state }}><Pill text={freshnessLabel(f)} kind={freshnessPill(f)} /></span>
+      <span className="num u-flex-none u-font-size-fs-body" style={{ width: FileColumns.date, color: d.issueDate ? "var(--ink)" : "var(--muted)" }}>{d.issueDate ?? "—"}</span>
+      <span className="num u-flex-none u-font-size-fs-body" style={{ width: FileColumns.date, color: freshnessPill(f) === "bad" && expiry ? "var(--danger)" : expiry ? "var(--ink)" : "var(--muted)" }}>{expiryLabel(d, t)}</span>
       </button>
-      <span className="row gap6" style={{ width: FileColumns.actions, flex: "none", justifyContent: "flex-end" }}>
+      <span className="row gap6 u-flex-none u-justify-content-flex-end" style={{ width: FileColumns.actions }}>
         {busy ? <Spinner /> : f.kind === "fileMissing" ? <Button size="small" onClick={() => void store.relocateDocument(d)}>重新定位…</Button>
           : f.kind === "unknown" ? <Button size="small" onClick={() => router.open({ kind: "document", id: d.id })}>补充日期</Button>
           : freshnessNeedsAttention(f) ? <>
@@ -529,7 +553,7 @@ export function ReissueRequestSheet({ owner, typeIDs, onClose }: { owner: NodeRe
           </FormGroup>
           <div className="col gap8">
             <div className="row">
-              <span className="t-meta muted" style={{ fontWeight: 600, paddingLeft: 4 }}>文字</span>
+              <span className="t-meta muted u-font-weight-fw-strong u-padding-left-4px">文字</span>
               <span className="spacer" />
               {message !== generated && <Button kind="quiet" size="small" onClick={() => setMessage(generated)}>按所选重新生成</Button>}
             </div>
@@ -581,7 +605,7 @@ export function DeadlineBasis({ o }: { o: Obligation }) {
         {v.conditions && <FieldRow label="适用条件"><span className="selectable">{v.conditions}</span></FieldRow>}
         <FieldRow label="核对人"><span>{v.confirmedBy || "—"}</span></FieldRow>
         <FieldRow label="核对日期"><span>{v.confirmedOn ? D.long(v.confirmedOn) : "—"}</span></FieldRow>
-      </> : <span className="muted">这条规则尚未核对。截止日按草稿算法得出，请向中介或官方来源确认后记录。</span>}
+      </> : <span className="muted">这条规则尚未核对。截止日是按通用规则推算的，请向中介确认。</span>}
       <div className="row gap8">
         {ev && <Button size="small" onClick={() => void store.openDocument(ev)}>打开确认文件</Button>}
         <Button size="small" onClick={() => router.open({ kind: "confirmRule", ruleID: o.rule.id, companyID: o.company.id })}>{trust.kind === "confirmed" ? "修改核对信息…" : "确认这条规则…"}</Button>
@@ -666,4 +690,11 @@ export function useOcrStatus() { return useSyncExternalStore(subscribeOcrStatus,
 export function RecognizingChip() {
   const s = useOcrStatus();
   return <span className="busy-chip" role="status"><span className="ring" />{s ?? "正在识别"}…</span>;
+}
+
+/** 5.6：拖入或选择文件后立刻给出反馈，直到识别结束。 */
+export function UploadProgress({ count }: { count: number }) {
+  const s = useOcrStatus();
+  if (!count) return null;
+  return <div className="upload-progress" role="status" aria-live="polite"><span className="ring" /><span>{s ?? `正在读取 ${count} 份文件，识别类型和日期`}…</span></div>;
 }

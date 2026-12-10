@@ -96,7 +96,7 @@ export function computeObligations(args: {
       }
     }
     for (const change of changes) {
-      if (change.companyID !== company.id || change.backfill || change.effectiveUnknown || change.effectiveOn < company.trackingSince) continue;
+      if (change.companyID !== company.id || change.backfill || change.correction || change.effectiveUnknown || change.effectiveOn < company.trackingSince) continue;
       for (const base of rules) {
         if (!ruleApplies(base, company)) continue;
         const rule = effectiveRule(base, company);
@@ -375,6 +375,19 @@ export function portfolio(owner: NodeRef, companies: Company[], hs: Holding[], d
   }).sort((a, b) => b.percent - a.percent);
 }
 
+/**
+ * rc.8（P1-4）：只算经其他公司间接持有的部分。穿透合计（ultimateOwners）已包含直接持股和被代持部分，
+ * 这里减掉它们；单层直接持股不会出现在结果里。
+ */
+export function indirectPortfolio(owner: NodeRef, companies: Company[], hs: Holding[], day: Day) {
+  return portfolio(owner, companies, hs, day).flatMap((x) => {
+    const mine = hs.filter((h) => h.companyID === x.company.id && isActiveOn(h, day) && ((sameRef(h.holder, owner) && !h.isNominee) || (h.isNominee && h.beneficialOwner && sameRef(h.beneficialOwner, owner))));
+    const direct = mine.reduce((t, h) => t + h.percent, 0);
+    const indirect = x.percent - direct;
+    return indirect > 0.0001 ? [{ ...x, indirect, direct, total: x.percent }] : [];
+  });
+}
+
 // MARK: - 持股校验
 
 export class HoldingValidationError extends Error {}
@@ -390,11 +403,14 @@ export function validateHoldings(hs: Holding[], companyIDs: Set<string>, personI
       if (!exists(h.holder)) throw new HoldingValidationError("股东已经不存在，请重新选择。");
       if (h.beneficialOwner && !exists(h.beneficialOwner)) throw new HoldingValidationError("实际受益人已经不存在，请重新选择。");
     }
-    const before = relevant.filter((h) => !h.from).reduce((a, h) => a + h.percent, 0);
+    // beta.20：生效日期未知的记录不当作“自古以来”，按最晚可确认的日期（资料截至 / 录入日）参与重叠检查。
+    // 否则把 100% 改成 10%（原记录截止）后，再补录一位“生效日期未知”的股东会被误判为超过 100%。
+    const span = (h: Holding) => ({ from: h.from ?? h.asOf ?? h.recordedOn, to: h.to });
+    const before = relevant.filter((h) => !span(h).from && !h.to).reduce((a, h) => a + h.percent, 0);
     if (before > 100.005) throw new HoldingValidationError("最早一条记录之前的持股合计超过 100%，请检查没有生效日期的持股。");
-    const bounds = [...new Set(relevant.flatMap((h) => [h.from, h.to].filter((x): x is Day => !!x)))].sort();
+    const bounds = [...new Set(relevant.flatMap((h) => [span(h).from, h.to].filter((x): x is Day => !!x)))].sort();
     for (const day of bounds) {
-      const total = relevant.filter((h) => isActiveOn(h, day)).reduce((a, h) => a + h.percent, 0);
+      const total = relevant.filter((h) => isActiveOn(span(h), day)).reduce((a, h) => a + h.percent, 0);
       if (total > 100.005) throw new HoldingValidationError(`${D.long(day)} 的持股合计超过 100%，请检查重叠的持股记录。`);
     }
   }

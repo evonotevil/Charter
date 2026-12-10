@@ -1,11 +1,11 @@
-// 5.5.5：修改持股比例时区分“股权变更”和“更正录入错误”；成组调整全部股东。设计稿：Figma「5.5.5」P3、P4、P5。
+// 5.5.5：修改持股比例时区分“股权变更”和“更正录入错误”；成组调整全部股东。设计稿：Figma“5.5.5”P3、P4、P5。
 import { PercentField } from "./Editors";
 import { useState } from "react";
 import type { Company, Holding } from "../domain/models";
 import type { Day } from "../domain/day";
 import { percentLabel } from "../domain/engine";
 import { useApp } from "../state/hooks";
-import { Button, DateField, Modal, Note, RadioCard, SheetScaffold } from "../ui/kit";
+import { Button, DateField, JurisdictionBadge, Modal, Note, RadioCard, SheetScaffold, Pill } from "../ui/kit";
 
 /** 保存前询问是哪一种修改。 */
 export function ShareChangeSheet({ company, changes, onClose, onDone }: { company: Company; changes: { h: Holding; percent: number }[]; onClose: () => void; onDone?: () => void }) {
@@ -30,7 +30,7 @@ export function ShareChangeSheet({ company, changes, onClose, onDone }: { compan
   </Modal>;
 }
 
-/** 成组调整：一次改完所有股东，合计实时显示；超过 100% 标红但允许保存。 */
+/** 调整股权比例（原“成组调整”）：一次改完所有股东，合计实时显示；超过 100% 标红但允许保存。 */
 export function GroupAdjustSheet({ company, onClose }: { company: Company; onClose: () => void }) {
   const { store } = useApp();
   const hs = store.directShareholders(company.id);
@@ -42,21 +42,40 @@ export function GroupAdjustSheet({ company, onClose }: { company: Company; onClo
   const scale = () => { if (!total) return; setVals(Object.fromEntries(hs.map((h) => [h.id, String(Math.round(((num(h.id) || 0) * 100 / total) * 100) / 100)]))); };
   const changes = hs.map((h) => ({ h, percent: num(h.id) })).filter((x) => Number.isFinite(x.percent) && x.percent !== x.h.percent);
   const bad = hs.some((h) => !(num(h.id) > 0 && num(h.id) <= 100));
+  const step = (id: string, d: number) => { const n = Math.min(100, Math.max(0, Math.round(((num(id) || 0) + d) * 100) / 100)); setVals({ ...vals, [id]: String(n) }); };
+  const free = Math.max(0, 100 - total);
   return <Modal onClose={onClose}>
-    <SheetScaffold title={`调整 ${company.name} 的股东比例`} subtitle="一次改完所有股东，合计显示在下方。保存时同样会询问是变更还是更正。" width={640}
-      leading={<Button kind="quiet" disabled={!total || Math.abs(over) < 0.005} onClick={scale}>按比例缩放到 100%</Button>}
-      trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" disabled={!changes.length || bad} title={bad ? "每位股东的比例应在 0 到 100 之间" : undefined} onClick={() => setConfirm(true)}>保存</Button></>}>
-      <div className="col gap12">
-        <div className="col panel-soft">{hs.map((h, i) => <div key={h.id}>{i > 0 && <div className="hairline" style={{ marginLeft: 16 }} />}
-          <div className="row gap12" style={{ padding: "10px 14px 10px 16px" }}>
-            <span className="t-row grow ellipsis">{store.nameOf(h.holder)}</span>
+    <SheetScaffold title="调整股权比例" context={<><JurisdictionBadge code={company.jurisdiction} size={22} /><span>{company.name}</span></>} width={640}
+      leading={!total || Math.abs(over) < 0.005 ? undefined : <Button kind="quiet" onClick={scale}>按比例补到 100%</Button>}
+      trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" disabled={!changes.length || bad} title={bad ? "每位股东的比例应在 0 到 100 之间" : undefined} onClick={() => setConfirm(true)}>下一步</Button></>}>
+      {/* beta.21（Figma R5·A）：去掉顶部堆叠条和行首圆点；每行“名字 + 进度轨”在左、步进器在右，合计作为最后一行 */}
+      <div className="ga-list">
+        {hs.map((h) => { const p = Math.min(100, Math.max(0, num(h.id) || 0)); return <div key={h.id} className="ga-row">
+          <span className="col grow u-min-width-0 ga-who">
+            <span className="t-row u-overflow-wrap-anywhere">{store.nameOf(h.holder)}</span>
+            <ShareTrack value={p} />
+          </span>
+          <span className="ga-stepper">
+            <button type="button" aria-label={`${store.nameOf(h.holder)} 减少 1%`} onClick={() => step(h.id, -1)}>−</button>
             <PercentField ariaLabel={`${store.nameOf(h.holder)} 持股比例`} value={parseFloat(vals[h.id]) || 0} onChange={(n) => setVals({ ...vals, [h.id]: String(n) })} />
-          </div></div>)}</div>
-        {Math.abs(over) < 0.005 ? <Note tone="ok">合计 100%。</Note>
-          : over > 0 ? <Note tone="bad">合计 {percentLabel(total)}，超出 {percentLabel(over)}。可以保存，但穿透比例和导出结果会标出不一致。</Note>
-          : <Note tone="info">合计 {percentLabel(total)}，还有 {percentLabel(-over)} 未分配（可能有尚未录入的股东）。</Note>}
+            <button type="button" aria-label={`${store.nameOf(h.holder)} 增加 1%`} onClick={() => step(h.id, 1)}>+</button>
+          </span>
+        </div>; })}
+        <div className="ga-total">
+          <b>合计</b><span className="spacer" />
+          {Math.abs(over) < 0.005 ? <Pill text="100% · 已分配完" kind="valid" />
+            : over > 0 ? <Pill text={`${percentLabel(total)} · 超出 ${percentLabel(over)}`} kind="bad" />
+            : <Pill text={`${percentLabel(total)} · 还差 ${percentLabel(-over)}`} kind="warn" />}
+        </div>
+        {over > 0.005 && <span className="t-meta muted">可以保存，但穿透比例和导出结果会标出不一致。</span>}
+        {over < -0.005 && <span className="t-meta muted">还没分配的部分可能是尚未录入的股东。</span>}
       </div>
     </SheetScaffold>
     {confirm && <ShareChangeSheet company={company} changes={changes} onClose={() => setConfirm(false)} onDone={onClose} />}
   </Modal>;
+}
+
+/** beta.21 股权比例进度轨（Figma R3·A）：浅底 + 绿色填充 + 深绿厚底边 + 顶部高光。只用一种绿，不靠深浅区分人。 */
+export function ShareTrack({ value }: { value: number }) {
+  return <span className="share-track" role="img" aria-label={percentLabel(value)}><span className="share-track-fill" style={{ width: `${Math.min(100, Math.max(0, value))}%` }} /></span>;
 }

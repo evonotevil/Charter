@@ -1,15 +1,16 @@
+import * as D from "../domain/day";
 // 个人文件（5.3）：保管范围由用户设置，“我负责”的就是必备；两种视图；文件可经证据链关联多家公司、多个任职。
 
 import { useState } from "react";
-import { type ArchiveItem, type Document, type Person, archiveItemName, hasFile, inView, ref } from "../domain/models";
+import { type ArchiveItem, type Document, type Person, archiveItemName, documentLabel, hasFile, inView, ref } from "../domain/models";
 import { useApp } from "../state/hooks";
 import { Icon } from "../ui/Icon";
-import { Button, Card, Note } from "../ui/kit";
+import { ActionMenu, Button, Card, Note, item } from "../ui/kit";
 import { DropTarget } from "../ui/drop";
 import { RecognizingChip, useStageFile } from "./common";
 import { StatusTag, statusOfFreshness } from "./Status";
-import { CustodyChip, FileViewToggle, ScopeSummary, ScopedItems, itemStatus, useFileView } from "./Scope";
-import { EvidenceList, EvidenceSheet, LinkChips } from "./Evidence";
+import { ScopedItems, itemStatus, useFileView } from "./Scope";
+import { EvidenceList, EvidenceSheet } from "./Evidence";
 
 const isUUIDName = (n: string) => /^[0-9A-F-]{36}\.[a-z]+$/i.test(n);
 
@@ -41,48 +42,43 @@ export function PersonFiles({ person }: { person: Person }) {
     return <div key={i.typeID} className="col">{all.map((d, k) => line(i, d, k, all.length))}</div>;
   };
   const line = (i: ArchiveItem, d: Document | undefined, k: number, n: number) => {
-    const date = d ? (d.expiryDate ? `${d.expiryDate} 到期` : d.issueDate ? `${d.issueDate} 签发` : "") : "";
+    const date = d ? (d.expiryDate ? `${D.list(d.expiryDate)} 到期` : d.issueDate ? `${D.list(d.issueDate)} 签发` : "") : "";
     const status = d && k > 0 ? statusOfFreshness(store.freshness(d)) : itemStatus(i);
     const fr = status.key;
     const tone = !d ? "missing" : fr === "expired" ? "bad" : fr === "expiring" || fr === "needsUpdate" ? "warn" : "";
     return (
       <div key={d?.id ?? i.typeID} className="doc-row">
         <span className={`doc-ic ${tone}`}><Icon name={d ? "doc.text" : "plus"} size={15} /></span>
-        <span className="col grow" style={{ minWidth: 0 }}>
-          <span className="row gap6" style={{ minWidth: 0 }}>
-            <span className="ellipsis" style={{ fontWeight: 700, color: d ? undefined : "var(--muted)" }}>{archiveItemName(i)}{n > 1 && <span className="t-meta muted" style={{ fontWeight: 400 }}> {k + 1}/{n}</span>}</span>
+        <span className="col grow u-min-width-0">
+          <span className="row gap6 u-min-width-0">
+            <span className="ellipsis u-font-weight-fw-strong" style={{ color: d ? undefined : "var(--muted)" }}>{d ? documentLabel(d, archiveItemName(i)) : archiveItemName(i)}{n > 1 && <span className="t-meta muted u-font-weight-fw-regular"> {k + 1}/{n}</span>}</span>
             {i.suggested && !i.explicit && !d && <span className="t-meta muted">常见要求</span>}
           </span>
-          <span className="t-meta muted ellipsis">{d ? [date, isUUIDName(d.originalFileName) ? "" : d.originalFileName].filter(Boolean).join(" · ") : status.hint}</span>
+          <span className="t-meta muted ellipsis">{d ? [archiveItemName(i), date].filter(Boolean).join(" · ") : status.hint}</span>
         </span>
-        {d && <LinkChips doc={d} onEdit={() => setLinking(d)} />}
         <StatusTag s={status} />
-        {view === "review" && (k === 0 ? <CustodyChip owner={owner} item={i} /> : <span style={{ width: 0 }} />)}
-        {d ? <>
-          <Button size="small" kind="quiet" onClick={() => router.open({ kind: "document", id: d.id })}>查看</Button>
-          {fr === "fileMissing" && <Button size="small" kind="quiet" onClick={() => void store.relocateDocument(d)}>重新定位…</Button>}
-          <Button size="small" kind="quiet" title="上传新版本，旧版保留在历史版本中" onClick={() => void startStage({ owner, typeID: i.typeID, replaces: d })}>更新</Button>
-        </> : i.custody === "mine" && <Button size="small" kind="quiet" onClick={() => upload(i.typeID)}>上传</Button>}
+        {/* beta.18 RowActions：一个可见按钮 + “…”；关联、重新定位、上传新版都在菜单里 */}
+        {d ? <span className="row-actions">
+          <Button size="small" onClick={() => router.open({ kind: "document", id: d.id })}>查看</Button>
+          <ActionMenu icon="ellipsis" ariaLabel={`${archiveItemName(i)} 的更多操作`} size="small" kind="quiet" showsChevron={false} align="end" entries={[
+            item("上传新版…", "square.and.arrow.up", () => void startStage({ owner, typeID: i.typeID, replaces: d })),
+            item("关联到公司或任职…", "link", () => setLinking(d)),
+            ...(fr === "fileMissing" ? [item("重新定位…", "folder", () => void store.relocateDocument(d))] : []),
+          ]} /></span>
+          : i.custody === "mine" && <Button size="small" onClick={() => upload(i.typeID)}>上传</Button>}
       </div>
     );
   };
   const hidden = items.filter((i) => !inView(i.custody)).length;
   return (
     <DropTarget message={`松开即可归档到 ${person.name} 的个人文件`} onDrop={onDrop}>
-      <Card title={<span className="col gap6"><h2 className="t-card">个人文件</h2>
-        <ScopeSummary counts={cnt} onConfigure={() => router.open({ kind: "scope", ownerKind: "person", owners: [person.id] })} /></span>}
-        action={<span className="row gap8">{busy && <RecognizingChip />}<FileViewToggle /><Button size="small" kind="primary" icon="square.and.arrow.up" onClick={() => upload()}>上传</Button></span>}>
-        {alerts.length > 0 && <Note tone={alerts.some((a) => a.state.kind === "expired") ? "bad" : "warn"} icon="clock">
-          <b>{alerts.map((a) => `${archiveItemName(a)}${a.state.kind === "expired" ? "已过期" : "快到期"}`).join("，")}。</b><span>到期前会和公司文件一样提醒。</span>
-        </Note>}
-        <ScopedItems items={items} view={view} row={row}
-          empty={<span className="muted" style={{ padding: "8px 0" }}>{view === "held" ? "还没有归档的个人文件。把文件拖到这里即可归档。" : "没有需要审阅的条目。"}</span>} />
-        {view === "review" && hidden > 0 && <button className="link t-meta" style={{ alignSelf: "flex-start" }} onClick={() => router.open({ kind: "scope", ownerKind: "person", owners: [person.id] })}>不在范围或不适用的 {hidden} 项已隐藏</button>}
-        {view === "held" && !cnt.configured && <span className="t-meta muted">哪些个人材料由你保管还没设置。切到“完整性审阅”或点“设置范围”。</span>}
-        <span className="t-meta muted">把文件拖到这里即可归档。一份文件可以同时关联多家公司、多项任职，例如合并 KYC 或董事会文件。</span>
+      <Card title={<h2 className="t-card">个人文件</h2>}
+        action={<span className="row gap8">{busy && <RecognizingChip />}<Button size="small" icon="square.and.arrow.up" onClick={() => upload()}>上传</Button></span>}>
+        <ScopedItems items={items} view="held" row={row}
+          empty={<span className="muted u-padding-8px-0">{view === "held" ? "还没有归档的个人文件。把文件拖到这里即可归档。" : "没有需要审阅的文件类型。"}</span>} />
       </Card>
-      <div style={{ height: 20 }} />
-      <EvidenceList target="person" id={person.id} title="其他文件里的证据" />
+      <div className="u-height-20px" />
+      <EvidenceList target="person" id={person.id} title="其他文件里的依据" />
       {stageNode}
       {linking && <EvidenceSheet doc={linking} onClose={() => setLinking(null)} />}
     </DropTarget>

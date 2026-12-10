@@ -1,4 +1,4 @@
-// 5.5.5：设置 → 关于与更新。设计稿：Figma「5.5.5 · 流程修正」U1–U6。
+// 5.5.5：设置 → 关于与更新。设计稿：Figma“5.5.5 · 流程修正”U1–U6。
 import { useState, useSyncExternalStore } from "react";
 import { isDemo, requestTour } from "../state/demo";
 import { platform } from "../platform/platform";
@@ -28,21 +28,21 @@ export function AboutSettings() {
     catch { setDownloadError("无法开始下载，请检查网络后重试。"); }
     finally { setDownloading(false); }
   };
-  return <Scroll><PaneHeader title="关于与更新" detail="当前版本、更新检查和更新内容。" /><div className="col" style={{ gap: 20 }}>
-    <div className="row gap16 s4-card about-version-card-559" style={{ padding: 20 }}>
+  return <Scroll><PaneHeader title="关于与更新" detail="当前版本、更新检查和更新内容。" /><div className="col u-gap-20px">
+    <div className="row gap16 s4-card about-version-card-559 u-padding-20px">
       <LogoMark size={44} />
-      <div className="col grow" style={{ gap: 4, minWidth: 0 }}>
+      <div className="col grow u-gap-4px u-min-width-0">
         <div className="row gap8"><span className="t-title num">Charter {v}</span>{st.kind === "available" && <Pill text="有新版本" kind="valid" />}</div>
         <span className={`t-meta ${tone}`}>{status}</span>
       </div>
       {st.kind !== "available" && <Button disabled={st.kind === "checking" || st.kind === "noURL"} onClick={() => void checkForUpdate()}>{st.kind === "checking" ? "正在检查…" : st.kind === "error" ? "重试" : "检查更新"}</Button>}
     </div>
-    {st.kind === "available" && <div className="col panel panel-accent rise-in" style={{ padding: 20, gap: 12 }}>
+    {st.kind === "available" && <div className="col panel panel-accent rise-in u-padding-20px u-gap-12px">
       <div className="row gap8"><span className="t-row grow">{st.info.version} 更新内容</span><span className="t-meta muted">来自发布说明</span></div>
-      {st.info.notes.length ? <ul className="col gap6" style={{ margin: 0, paddingLeft: 18 }}>{st.info.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+      {st.info.notes.length ? <ul className="col gap6 u-margin-0 u-padding-left-18px">{st.info.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
         : <span className="muted">这个版本没有写更新要点。</span>}
       {all && <div className="panel-soft release-notes t-meta selectable">{st.info.fullNotes}</div>}
-      {st.info.fullNotes && <button className="link t-row" style={{ alignSelf: "flex-start" }} onClick={() => setAll(!all)}>{all ? "收起完整发布说明" : "查看完整发布说明"}</button>}
+      {st.info.fullNotes && <button className="link t-row u-align-self-flex-start" onClick={() => setAll(!all)}>{all ? "收起完整发布说明" : "查看完整发布说明"}</button>}
       <div className="row gap10">
         <Button kind="quiet" onClick={() => skipVersion(st.info.version)} title="不再提示这个版本；有更新的版本时会再提示">跳过这个版本</Button>
         <span className="grow" />
@@ -52,7 +52,7 @@ export function AboutSettings() {
           : <Button kind="primary" onClick={() => void checkForUpdate()}>重新检查</Button>}
       </div>
     </div>}
-    {st.kind === "available" && st.info.url && <span className="t-meta muted">点击后会直接下载适合这台电脑的安装包。安装新版前，档案数据保持在原来的数据文件夹里，不受影响。</span>}
+    {st.kind === "available" && st.info.url && <span className="t-meta muted">下载适合这台电脑的安装包。你的数据不受影响。</span>}
     {st.kind === "available" && !st.info.url && <Note tone="warn">这个版本暂时没有适合这台电脑的安装包，请稍后重新检查。</Note>}
     {downloadError && <Note tone="warn">{downloadError}</Note>}
     {st.kind === "latest" && <Note tone="ok">Charter {v} 是最新版本。</Note>}

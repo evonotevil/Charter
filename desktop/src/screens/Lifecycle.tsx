@@ -32,9 +32,9 @@ export function TrashConfirmSheet({ ids, onClose }: { ids: string[]; onClose: ()
   };
   const one = docs.length === 1 ? docs[0] : undefined;
   const line = (icon: string, title: string, body: string, tone?: string) => (
-    <div className="row start gap12" style={{ padding: "10px 0", borderTop: "1px solid var(--line)" }}>
+    <div className="row start gap12 u-padding-10px-0 u-border-top-1px-solid-line">
       <span className="doc-ic" style={tone ? { background: `var(--${tone}-soft)`, color: `var(--${tone}-text)` } : undefined}><Icon name={icon} size={15} /></span>
-      <span className="col grow" style={{ minWidth: 0 }}><span className="t-row">{title}</span><span className="t-meta muted" style={{ overflowWrap: "anywhere" }}>{body}</span></span>
+      <span className="col grow u-min-width-0"><span className="t-row">{title}</span><span className="t-meta muted u-overflow-wrap-anywhere">{body}</span></span>
     </div>
   );
   return (
@@ -46,7 +46,7 @@ export function TrashConfirmSheet({ ids, onClose }: { ids: string[]; onClose: ()
           {line("folder", "Charter 里的副本", `移到数据文件夹的 trash/，${trashKeepDays} 天后自动清除。${one ? `现在的位置：${one.filePath}` : `共 ${docs.length} 份。`}`, "amber")}
           {line("checkmark.shield", "你原来的文件（例如 iCloud 里的原件）", `不受影响。Charter 归档时复制了一份，从不移动或删除原件。${one?.sourcePath ? `原件位置：${one.sourcePath}` : ""}`, "green")}
           {line("clock.arrow.circlepath", "版本历史", im.promoted.length ? `${im.promoted.length} 个旧版本会变回现行：${im.promoted.map((d) => d.issueDate ?? d.addedOn).join("、")}。恢复时会改回来。` : "没有被它替代的旧版本。")}
-          {line("arrow.triangle.branch", "关联记录", [im.links ? `${im.links} 条证据关联随文件一起移走` : "", im.evidence.length ? `${im.evidence.length} 条股权或任职的核实依据会清空并改为待核实（恢复时放回）：${im.evidence.slice(0, 3).join("；")}${im.evidence.length > 3 ? "…" : ""}` : ""].filter(Boolean).join("；") || "没有关联记录。", im.evidence.length ? "amber" : undefined)}
+          {line("arrow.triangle.branch", "关联记录", [im.links ? `${im.links} 条依据关联随文件一起移走` : "", im.evidence.length ? `${im.evidence.length} 条股权或任职会暂时失去依据（恢复时放回）：${im.evidence.slice(0, 3).join("；")}${im.evidence.length > 3 ? "…" : ""}` : ""].filter(Boolean).join("；") || "没有关联记录。", im.evidence.length ? "amber" : undefined)}
         </div>
       </SheetScaffold>
     </Modal>
@@ -107,7 +107,7 @@ export function InboxPane() {
       {activity && <span className="busy-chip" role="status" aria-live="polite"><span className="ring" />{activity}</span>}
       <InboxBatchResults results={results} />
       {selected.length > 0 && (
-        <div className="card" style={{ padding: "12px 16px", flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div className="card u-padding-12px-16px u-flex-direction-row u-align-items-center u-gap-10px u-flex-wrap-wrap">
           <b>已选 {selected.length} 份</b>
           <span className="t-meta muted">归为</span>
           {categories.map((c) => <Button key={c} size="small" onClick={() => updateInbox(store, selected.map((i) => i.id), { category: c })}>{inboxCategoryLabel[c]}</Button>)}
@@ -117,18 +117,18 @@ export function InboxPane() {
           <Button size="small" title="归档信息齐全的文件，将无关文件移到废纸篓" disabled={!!activity || !!incoming} onClick={() => void process(selected.map((i) => i.id))}>按分类处理所选</Button>
         </div>
       )}
-      {!items.length ? incoming || results.length > 0 ? null : <Card><EmptyStateView symbol="tray.and.arrow.down" title="待整理是空的" message="把 PDF、DOCX、XLSX 或照片拖进窗口，或点“加入待整理”。Charter 会先放在这里，等你分好类再归档。" actionTitle="加入待整理…" action={() => void add()} /></Card> : (
-        <div className="card flush" style={{ overflowX: "auto" }}>
+      {!items.length ? incoming || results.length > 0 ? null : <Card><EmptyStateView symbol="tray.and.arrow.down" art="tray" title="待整理是空的" message="把文件拖进窗口，或点“上传文件”。分好类后再归档。" actionTitle="上传文件…" action={() => void add()} /></Card> : (
+        <div className="card flush u-overflow-x-auto">
           <table className="table">
             <thead><tr>
-              <th style={{ width: 40 }}><Checkbox checked={all} onChange={(on) => setSel(new Set(on ? shown.map((i) => i.id) : []))} /></th>
+              <th className="u-width-40px"><Checkbox checked={all} onChange={(on) => setSel(new Set(on ? shown.map((i) => i.id) : []))} /></th>
               <th>文件</th><th>识别到</th><th>分类</th><th>归到</th><th>可信度</th>
             </tr></thead>
             <tbody>{shown.map((i) => <InboxRow key={i.id} i={i} selected={sel.has(i.id)} onToggle={() => setSel((s) => { const n = new Set(s); if (n.has(i.id)) n.delete(i.id); else n.add(i.id); return n; })} />)}</tbody>
           </table>
         </div>
       )}
-      {items.length > 0 && <span className="t-meta muted">需要新建公司、核对日期或选择文件版本时，<button className="link" disabled={!selected.length} onClick={() => router.openImportWizard(selected.map((i) => store.folder.abs(i.path)))}>用导入向导打开所选{selected.length ? `（${selected.length}）` : ""}</button></span>}
+      {items.length > 0 && <span className="t-meta muted">需要新建公司、核对日期或选择文件版本时，<button className="link nav" disabled={!selected.length} onClick={() => router.openImportWizard(selected.map((i) => store.folder.abs(i.path)))}>用导入向导打开所选{selected.length ? `（${selected.length}）` : ""}</button></span>}
     </div>
   );
 }
@@ -140,10 +140,12 @@ function OwnerPicker({ kind, onPick }: { kind: "company" | "person"; onPick: (o:
 }
 
 function InboxRow({ i, selected, onToggle }: { i: InboxItem; selected: boolean; onToggle: () => void }) {
-  const { store } = useApp();
+  const { store, router } = useApp();
   const target = resolveTarget(store, i);
   const { category: cat, owner } = target;
-  const typeID = i.chosen?.typeID ?? i.typeID;
+  // rc.10（P1-1）：类型按公司法域自动换过时，显示换后的类型，并在下方说明
+  const typeID = target.req?.typeID ?? i.chosen?.typeID ?? i.typeID;
+  const remapped = !i.chosen?.typeID && !!i.typeID && !!target.req && target.req.typeID !== i.typeID && owner?.kind === "company";
   const ownerKind = cat === "company" ? "company" : "person";
   const ownerOpts = ownerKind === "company" ? store.data.companies.map((c) => [c.id, c.name] as [string, string]) : store.data.people.map((p) => [p.id, p.name] as [string, string]);
   const typeOpts = store.data.library.documentTypes.filter((t) => t.owner === ownerKind).map((t) => [t.id, t.name] as [string, string]);
@@ -152,14 +154,14 @@ function InboxRow({ i, selected, onToggle }: { i: InboxItem; selected: boolean; 
     <tr aria-selected={selected}>
       <td><Checkbox checked={selected} onChange={onToggle} /></td>
       <td>
-        <span className="col" style={{ minWidth: 0, maxWidth: 260 }}>
-          <button className="ellipsis" style={{ fontWeight: 700, textAlign: "left" }} title="打开这份文件" onClick={() => void platform().openPath(store.folder.abs(i.path))}>{i.fileName}</button>
+        <span className="col u-min-width-0 u-max-width-260px">
+          <button className="ellipsis u-font-weight-fw-strong u-text-align-left" title="打开这份文件" onClick={() => void platform().openPath(store.folder.abs(i.path))}>{i.fileName}</button>
           <span className="t-meta muted ellipsis" title={i.sourcePath}>{(i.size / 1024).toFixed(0)} KB · {i.addedOn}</span>
           {i.duplicateOf && <span><Pill text={i.duplicateOf.startsWith("document:") ? "已归档过" : "队列里重复"} kind="warn" /></span>}
         </span>
       </td>
       <td>
-        <span className="col t-meta" style={{ maxWidth: 240 }}>
+        <span className="col t-meta u-max-width-240px">
           {i.companyID && <span className="ellipsis">公司：{store.company(i.companyID)?.name}</span>}
           {!i.companyID && i.companyNameGuess && <span className="ellipsis muted">公司名：{i.companyNameGuess}（不在档案里）</span>}
           {i.personIDs?.length ? <span className="ellipsis">人员：{i.personIDs.map((p) => store.person(p)?.name).join("、")}</span> : null}
@@ -171,10 +173,16 @@ function InboxRow({ i, selected, onToggle }: { i: InboxItem; selected: boolean; 
         onChange={(c) => updateInbox(store, [i.id], { category: c as InboxCategory, owner: undefined })} /></td>
       <td>
         {cat && cat !== "irrelevant" ? <span className="col gap6">
-          <SelectField<string> describe={ownerKind === "company" ? (id) => companyInfo(store, id) : undefined} minWidth={200} placeholder={ownerKind === "company" ? "选公司" : "选人员"} value={owner?.id ?? ""} options={ownerOpts}
-            onChange={(id) => updateInbox(store, [i.id], { owner: ref(ownerKind, id) })} />
+          {ownerKind === "company" && !ownerOpts.length
+            ? <span className="col gap4"><span className="t-meta muted">还没有公司{i.companyNameGuess ? `，这份文件识别出：${i.companyNameGuess}` : ""}</span>
+                <span><Button size="small" kind="primary" icon="plus" onClick={() => router.open({ kind: "newCompanyFromInbox", inboxID: i.id })}>按这份文件新建公司</Button></span></span>
+            : <SelectField<string> describe={ownerKind === "company" ? (id) => companyInfo(store, id) : undefined} minWidth={200} placeholder={ownerKind === "company" ? "选公司" : "选人员"} value={owner?.id ?? ""} options={ownerOpts}
+                onChange={(id) => updateInbox(store, [i.id], { owner: ref(ownerKind, id) })} />}
+          {/* rc.8（P2-2）：识别出的公司名不在档案里时，也可以直接按这份文件新建 */}
+          {ownerKind === "company" && ownerOpts.length > 0 && !owner && !i.companyID && i.companyNameGuess && <span><Button size="small" kind="quiet" icon="plus" className="packet-add-extra" onClick={() => router.open({ kind: "newCompanyFromInbox", inboxID: i.id })}>按这份文件新建公司</Button></span>}
           {cat !== "evidence" && <SelectField<string> minWidth={200} placeholder="选文件类型" value={typeID && store.docType(typeID)?.owner === ownerKind ? typeID : ""} options={typeOpts}
             onChange={(t) => updateInbox(store, [i.id], { typeID: t })} />}
+          {remapped && <span className="t-meta muted">已按{store.jurisdictionName(store.company(owner!.id)?.jurisdiction ?? "")}换成“{store.docType(typeID ?? "")?.name}”，可在上面更改</span>}
           {target.problem && <span className="t-meta amber-text">{target.problem}</span>}
         </span> : <span className="t-meta muted">{cat === "irrelevant" ? "处理时移到废纸篓" : "先分类"}</span>}
       </td>
@@ -205,8 +213,8 @@ export function TrashPane() {
           {list.map((e) => (
             <div key={e.id} className="list-row">
               <Checkbox checked={sel.has(e.id)} onChange={(on) => setSel((s) => { const n = new Set(s); if (on) n.add(e.id); else n.delete(e.id); return n; })} />
-              <span className="col grow" style={{ minWidth: 0 }}>
-                <span className="ellipsis" style={{ fontWeight: 700 }}>{e.kind === "document" ? `${store.docType(e.document!.typeID)?.name ?? "文件"} · ${store.nameOf(e.document!.owner)}` : `待整理：${e.inbox?.fileName}`}</span>
+              <span className="col grow u-min-width-0">
+                <span className="ellipsis u-font-weight-fw-strong">{e.kind === "document" ? `${store.docType(e.document!.typeID)?.name ?? "文件"} · ${store.nameOf(e.document!.owner)}` : `待整理：${e.inbox?.fileName}`}</span>
                 <span className="t-meta muted ellipsis">{e.trashedOn} 移入 · 原位置 {e.originalPath}</span>
               </span>
               <Pill text={days(e) > 0 ? `${days(e)} 天后清除` : "今天清除"} kind={days(e) <= 3 ? "warn" : "neutral"} />

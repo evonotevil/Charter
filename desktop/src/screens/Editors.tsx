@@ -170,22 +170,21 @@ export function CompanyEditor({ companyID, groupID: initialGroup, onClose }: { c
 
   return (
     <Modal onClose={onClose}>
-      <SheetScaffold title={original ? "编辑公司资料" : "新建公司"} subtitle={original?.name} width={720} height={860} onSubmit={submit}
+      <SheetScaffold title={original ? "编辑公司资料" : "新建公司"} subtitle={original?.name} width={720} height={760} onSubmit={submit}
         leading={<>
           {original && <Button onClick={() => setDeleting(true)}>删除公司</Button>}
-          {saveError && <span className="row gap6 amber-text t-meta" title={saveError} aria-label={`无法保存：${saveError}`}><Icon name="exclamationmark.triangle.fill" /><span className="ellipsis" style={{ maxWidth: 260 }}>{saveError}</span></span>}
+          {saveError && <span className="row gap6 amber-text t-meta" title={saveError} aria-label={`无法保存：${saveError}`}><Icon name="exclamationmark.triangle.fill" /><span className="ellipsis u-max-width-260px">{saveError}</span></span>}
         </>}
         trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" onClick={submit}>{original ? "保存" : "添加"}</Button></>}>
-        <div className="col" style={{ gap: 18 }}>
+        <div className="col u-gap-18px">
           {!original && <FormGroup title="从文件开始（可选）">
             <div className="col gap8">
               <div ref={seedDrop.ref} data-drop role="button" tabIndex={0} title="拖入注册证书，或点按选择文件" onClick={() => void pickSeed()} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) void pickSeed(); }}
-                className="row gap12" style={{ padding: "14px 18px", borderRadius: "var(--r-tile)", color: "var(--on-lime)", background: seedDrop.targeted ? "var(--lime)" : "color-mix(in srgb, var(--lime) 85%, transparent)", cursor: "pointer",
-                  outline: seedDrop.targeted ? "1.5px dashed color-mix(in srgb, var(--on-lime) 50%, transparent)" : undefined, outlineOffset: -6 }}>
+                className="row gap12 u-padding-14px-18px u-border-radius-r-tile u-color-on-lime u-cursor-pointer u-outline-offset-m6" style={{ background: seedDrop.targeted ? "var(--lime)" : "color-mix(in srgb, var(--lime) 85%, transparent)", outline: seedDrop.targeted ? "1.5px dashed color-mix(in srgb, var(--on-lime) 50%, transparent)" : undefined }}>
                 <Icon name={seedPath ? "doc.text" : "arrow.down.doc"} size={18} />
-                <div className="col grow" style={{ gap: 2, minWidth: 0 }}>
+                <div className="col grow u-gap-2px u-min-width-0">
                   <span className="t-row ellipsis">{seedPath ? seedPath.split(/[\\/]/).pop() : "拖入注册证书，自动填写名称、编号和成立日期"}</span>
-                  <span className="t-meta" style={{ opacity: .75 }}>{seedPath ? "保存后这份文件会归档到新公司。" : "也可以点这里选择文件。保存后这份文件会归档到新公司。"}</span>
+                  <span className="t-meta u-opacity-0_75">{seedPath ? "保存后这份文件会归档到新公司。" : "也可以点这里选择文件。保存后这份文件会归档到新公司。"}</span>
                 </div>
                 {seedReading ? <Spinner /> : seedPath && <Button kind="quiet" size="small" onClick={(e) => { e.stopPropagation(); setSeedPath(null); setSeedNote(null); setSeedFailed(false); }}>移除</Button>}
               </div>
@@ -199,7 +198,7 @@ export function CompanyEditor({ companyID, groupID: initialGroup, onClose }: { c
             <FieldRow label="法域"><SelectField options={store.data.library.jurisdictions.map((j) => [j.code, `${j.name}（${j.code}）`] as [string, string])} value={draft.jurisdiction} onChange={(jurisdiction) => set({ jurisdiction })} minWidth={220} /></FieldRow>
             <FieldRow label="公司类型"><SelectField options={formChoices} value={draft.entityForm} onChange={(entityForm) => set({ entityForm })} minWidth={220} /></FieldRow>
             <FieldRow label="注册编号" error={regDup ? `与 ${regDup.name} 的注册编号相同，请核对` : null}><TextField value={draft.registrationNumber} onChange={(registrationNumber) => set({ registrationNumber })} placeholder="可选" /></FieldRow>
-            {possibleDuplicate && <div className="row gap8 amber-text t-meta appear" style={{ paddingLeft: "calc(var(--label-w) + 12px)" }}>
+            {possibleDuplicate && <div className="row gap8 amber-text t-meta appear u-padding-left-calc-label-w-12px">
               <Icon name="exclamationmark.triangle.fill" />可能已存在：{possibleDuplicate.name}
               <Button kind="quiet" size="small" onClick={() => { router.companyTab = 0; router.openCompany(possibleDuplicate.id); onClose(); }}>打开这家公司</Button>
             </div>}
@@ -208,11 +207,11 @@ export function CompanyEditor({ companyID, groupID: initialGroup, onClose }: { c
             <FieldRow label="状态"><SelectField options={statuses.map((s) => [s, companyStatusLabel[s]] as [CompanyStatus, string])} value={draft.status} onChange={(status) => set({ status })} minWidth={160} /></FieldRow>
             <FieldRow label="注册地址"><TextField multiline rows={2} value={draft.registeredAddress} onChange={(registeredAddress) => set({ registeredAddress })} placeholder="可选" /></FieldRow>
           </FormGroup>
-          <FormGroup title="集团">
+          <FormGroup title="品牌">
             {original ? (
-              // 5.4.2：标准 FieldRow，每个集团一行；来源用 Pill，悬停（或聚焦）显示原因
-              <FieldRow label="所属集团" hint="取消勾选即移出。按股权推导出的公司移出后记为“已排除”，之后股权变化也不会再自动纳入。">
-                {!store.data.groups.length ? <span className="muted" style={{ paddingTop: 10 }}>还没有集团。</span> : <div className="group-list">
+              // 5.4.2：标准 FieldRow，每个品牌一行；来源用 Pill，悬停（或聚焦）显示原因
+              <FieldRow label="所属品牌" hint="取消勾选即移出。自动加入的公司移出后，之后不会再自动加回。">
+                {!store.data.groups.length ? <span className="muted u-padding-top-10px">还没有品牌。</span> : <div className="group-list">
                   {store.data.groups.map((gr) => {
                     const m = store.membership(original.id, gr);
                     return <div key={gr.id} className="group-row">
@@ -223,9 +222,9 @@ export function CompanyEditor({ companyID, groupID: initialGroup, onClose }: { c
                   })}
                 </div>}
               </FieldRow>
-            ) : <FieldRow label="归入集团"><SelectField options={[[null, "不归入"] as [string | null, string], ...store.data.groups.map((x) => [x.id, x.name] as [string, string])]} value={groupID} onChange={(v) => { setGroupID(v); setParentRef(topCompany(v)); }} minWidth={220} /></FieldRow>}
+            ) : <FieldRow label="归入品牌"><SelectField options={[[null, "不归入"] as [string | null, string], ...store.data.groups.map((x) => [x.id, x.name] as [string, string])]} value={groupID} onChange={(v) => { setGroupID(v); setParentRef(topCompany(v)); }} minWidth={220} /></FieldRow>}
             {!original && g && <>
-              <FieldRow label="上级公司" hint="默认挂在集团顶层公司下面，保存后出现在股权结构图里。">
+              <FieldRow label="上级公司" hint="默认挂在品牌顶层公司下面，保存后出现在股权结构图里。">
                 <SelectField describe={(r) => refInfo(store, r)} options={[[null, "暂不设置"] as [NodeRef | null, string], ...parentOptions.map((r) => [r, store.nameOf(r)] as [NodeRef, string])]} value={parentRef} onChange={setParentRef} minWidth={220} keyOf={(r) => (r ? `${r.kind}:${r.id}` : "")} />
               </FieldRow>
               {parentRef && <>
@@ -276,7 +275,7 @@ export function PercentField({ value, onChange, invalid, ariaLabel }: { value: n
   useEffect(() => { if (parseFloat(text) !== value) setText(String(value)); }, [value]);
   return (
     <span className="row gap6">
-      <input className={`field num ${invalid ? "invalid" : ""}`} style={{ width: 90, textAlign: "right" }} value={text} inputMode="decimal" aria-label={ariaLabel ?? "持股比例"}
+      <input className={`field num ${invalid ? "invalid" : ""} u-width-90px u-text-align-right`} value={text} inputMode="decimal" aria-label={ariaLabel ?? "持股比例"}
         onChange={(e) => { setText(e.target.value); const n = parseFloat(e.target.value); onChange(Number.isFinite(n) ? n : 0); }} />
       <span className="muted">%</span>
     </span>
@@ -287,11 +286,11 @@ function RecordChangePrompt({ changes, onClose, onRecord, onCorrect }: { changes
   return (
     <Modal onClose={onClose}>
       <SheetScaffold title="要记为一次变更吗？" width={520} onSubmit={onRecord}
-        subtitle="如果这是一次真实的董事或股东变更，记为变更会写入变更记录、把相关文件标为需要更新，并生成需要申报的事项。如果只是补录或更正错误，选“只更正资料”。"
-        leading={<Button onClick={onCorrect}>只更正资料</Button>}
+        subtitle="如果这是一次真实的董事或股东变更，记为变更会写入变更记录、把相关文件标为需要更新，并生成需要申报的事项。只是录错了，选“改正录错”：不进历史、不生成申报。"
+        leading={<Button onClick={onCorrect}>改正录错</Button>}
         trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" title="写入变更记录并生成申报事项" onClick={onRecord}>记为变更</Button></>}>
-        <div className="col gap6" style={{ padding: 12, borderRadius: "var(--r-control)", background: "var(--band)" }}>
-          {changes.slice(0, 6).map((l, i) => <span key={i} className="row baseline gap8"><span style={{ width: 4, height: 4, borderRadius: 2, background: "var(--muted)", flex: "none", transform: "translateY(-2px)" }} />{l}</span>)}
+        <div className="col gap6 u-padding-12px u-border-radius-r-control u-background-band">
+          {changes.slice(0, 6).map((l, i) => <span key={i} className="row baseline gap8"><span className="u-width-4px u-height-4px u-border-radius-2px u-background-muted u-flex-none u-transform-translateY-2px" />{l}</span>)}
           {changes.length > 6 && <span className="t-meta muted">另有 {changes.length - 6} 处改动</span>}
         </div>
       </SheetScaffold>
@@ -303,10 +302,10 @@ function Disclosure({ label, children, defaultOpen }: { label: React.ReactNode; 
   const [open, setOpen] = useState(!!defaultOpen);
   return (
     <div className="col">
-      <button className="row gap8" style={{ textAlign: "left", minHeight: 28 }} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button className="row gap8 u-text-align-left u-min-height-28px" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={`chev muted ${open ? "open" : ""}`}><Icon name="chevron.right" size={10} /></span>{label}
       </button>
-      {open && <div className="col gap10 appear" style={{ paddingTop: 8, paddingLeft: 18 }}>{children}</div>}
+      {open && <div className="col gap10 appear u-padding-top-8px u-padding-left-18px">{children}</div>}
     </div>
   );
 }
@@ -317,8 +316,8 @@ function HoldingRow({ h, options, labelOf, onChange, onDelete }: { h: Holding; o
   const key = (r: NodeRef | null) => (r ? `${r.kind}:${r.id}` : "");
   return (
     <Disclosure label={<span className="row gap8 grow">
-      <span style={{ fontWeight: 500 }}>{store.nameOf(h.holder)}</span>{h.isNominee && <Pill text="代持" />}<span className="spacer" />
-      <b className="num">{percentLabel(h.percent)}</b><span className="t-meta muted num">{h.to ? `${h.from ?? "?"} 至 ${h.to}` : h.from ? `自 ${h.from}` : h.asOf ? `最晚自 ${h.asOf}` : ""}</span>{!h.from && <span className="pill warn" style={{ height: 20 }}>缺生效日期</span>}{!h.verified && <span className="v4-chip chip-pending" style={{ height: 20, fontSize: 12 }}>待核实</span>}
+      <span className="u-font-weight-fw-regular">{store.nameOf(h.holder)}</span>{h.isNominee && <Pill text="代持" />}<span className="spacer" />
+      <b className="num">{percentLabel(h.percent)}</b><span className="t-meta muted num">{h.to ? `${h.from ?? "?"} 至 ${h.to}` : h.from ? `自 ${h.from}` : h.asOf ? `最晚自 ${h.asOf}` : ""}</span>{!h.from && <span className="pill warn u-height-20px">缺生效日期</span>}{!store.hasEvidence(h) && <span className="v4-chip chip-pending u-height-20px u-font-size-fs-small">无依据</span>}
     </span>}>
       <FieldRow label="股东"><SelectField describe={(r) => refInfo(store, r)} options={options.map((r) => [r, labelOf(r)] as [NodeRef, string])} value={h.holder} onChange={(holder) => set({ holder })} minWidth={240} keyOf={key} /></FieldRow>
       <FieldRow label="持股比例"><PercentField value={h.percent} onChange={(percent) => set({ percent })} /></FieldRow>
@@ -329,7 +328,7 @@ function HoldingRow({ h, options, labelOf, onChange, onDelete }: { h: Holding; o
       <FieldRow label="生效日期" hint="法律上自哪天起；不知道就留空。"><DateField value={h.from} onChange={(from) => set({ from })} placeholder="未知" /></FieldRow>
       <FieldRow label="资料截至" hint="依据文件反映的是哪一天的状态。"><DateField value={h.asOf} onChange={(asOf) => set({ asOf })} placeholder="可留空" /></FieldRow>
       <FieldRow label="结束日期"><DateField value={h.to} onChange={(to) => set({ to })} placeholder="仍持有可留空" /></FieldRow>
-      <div className="row" style={{ justifyContent: "flex-end" }}><Button kind="quiet" size="small" icon="trash" onClick={onDelete}>删除这条持股</Button></div>
+      <div className="row u-justify-content-flex-end"><Button kind="quiet" size="small" icon="trash" onClick={onDelete}>删除这条持股</Button></div>
     </Disclosure>
   );
 }
@@ -339,8 +338,8 @@ function AppointmentRow({ a, roles, onChange, onDelete }: { a: Appointment; role
   const set = (patch: Partial<Appointment>) => onChange({ ...a, ...patch });
   return (
     <Disclosure label={<span className="row gap8 grow">
-      <span style={{ fontWeight: 500 }}>{store.person(a.personID)?.name ?? "未选择"}</span><span className="muted">{a.title || "未填职位"}</span><span className="spacer" />
-      {!a.from && <span className="t-meta muted">{a.asOf ? `最晚自 ${a.asOf}` : "生效日期未知"}</span>}{a.to && <Pill text="已离任" />}{!a.verified && <span className="v4-chip chip-pending" style={{ height: 20, fontSize: 12 }}>待核实</span>}
+      <span className="u-font-weight-fw-regular">{store.person(a.personID)?.name ?? "未选择"}</span><span className="muted">{a.title || "未填职位"}</span><span className="spacer" />
+      {!a.from && <span className="t-meta muted">{a.asOf ? `最晚自 ${D.list(a.asOf)}` : "生效日期未知"}</span>}{a.to && <Pill text="已离任" />}{!store.hasEvidence(a) && <span className="v4-chip chip-pending u-height-20px u-font-size-fs-small">无依据</span>}
     </span>}>
       <FieldRow label="人员"><SelectField describe={(id) => personInfo(store, id)} options={store.data.people.map((p) => [p.id, store.personLabel(p)] as [string, string])} value={a.personID} onChange={(personID) => set({ personID })} minWidth={220} /></FieldRow>
       <FieldRow label="职位" hint="按实体类型给出常用角色，也可以直接输入。">
@@ -351,7 +350,7 @@ function AppointmentRow({ a, roles, onChange, onDelete }: { a: Appointment; role
       </FieldRow>
       <FieldRow label="就任日期" hint="不清楚可留空，会显示为“日期未知”，不会用今天代替。"><DateField value={a.from} onChange={(from) => set({ from })} placeholder="日期未知" /></FieldRow>
       <FieldRow label="离任日期"><DateField value={a.to} onChange={(to) => set({ to })} placeholder="在任可留空" /></FieldRow>
-      <div className="row" style={{ justifyContent: "flex-end" }}><Button kind="quiet" size="small" icon="trash" onClick={onDelete}>删除这条任职</Button></div>
+      <div className="row u-justify-content-flex-end"><Button kind="quiet" size="small" icon="trash" onClick={onDelete}>删除这条任职</Button></div>
     </Disclosure>
   );
 }

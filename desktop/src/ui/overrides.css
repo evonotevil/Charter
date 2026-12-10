@@ -1,0 +1,171 @@
+/* beta.18：原来散落在各处、靠 !important 压过前面写法的修正，集中在这里。
+   放在级联层 fix 里，天然排在 base 之后，不再需要 !important。新增修正前先考虑改原组件样式。 */
+@layer fix {
+/* 来自 ui/styles.css */
+.page > * { animation: none; }
+.facts-line .fact { flex-direction: row; }
+.facts-line .v4-inline { width: auto; }
+.sheet .company-create-grid, .sheet .company-create { grid-template-columns: 1fr; }
+.company-create-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "registration" "people"; grid-template-rows: auto; }
+.document-info { border: 0; background: transparent; box-shadow: none; padding: 0; }
+.document-info > section { border: 0; background: transparent; padding: 0 0 12px; box-shadow: none; }
+.document-info > section + section { border-top: 1px solid var(--line); padding-top: 12px; }
+.document-preview { border-width: 1px; }
+.facts-line .date-field { min-width: 0; width: auto; }
+.facts-line .date-field input { flex: none; width: 10.5ch; }
+.files-owner-groups .files-owner-header { border: 0; border-radius: 0; border-top: 1px solid var(--line); }
+.files-owner-groups > .files-owner-section:first-child .files-owner-header { border-top: 0; }
+.files-owner-groups .files-owner-section > .card.flush, .files-owner-groups .files-owner-section > div:not(.card):not(.files-owner-header) { border: 0; border-radius: 0; }
+.people-detail-scroll { gap: 0; }
+.people-list-card { border: 0; background: transparent; }
+.people-list-card .sel, .people-list-card [aria-selected="true"] { background: var(--surface-sunken); box-shadow: none; border-color: transparent; }
+.agent-av { border-radius: var(--radius-pill); background: var(--surface-sunken); color: var(--muted); }
+.v4-item.on { background: var(--surface-sunken); box-shadow: none; border-color: transparent; }
+.next-reminder-559, .next-reminder-559.has-reminder { background: var(--card); border: 1px solid var(--line); box-shadow: none; color: var(--text); }
+.next-reminder-559 .t-label { color: var(--muted); }
+.next-reminder-559 strong, .next-reminder-559 dd { color: var(--text); }
+.files-owner-groups { gap: 0; }
+.files-owner-groups .files-owner-header .files-owner-profile { background: transparent; border: 0; box-shadow: none; }
+.files-owner-groups .files-owner-header .files-owner-profile:hover { background: var(--band); }
+.files-owner-groups .files-owner-disclosure, .files-owner-groups .files-owner-disclosure:hover { background: transparent; }
+.files-owner-groups .files-owner-header:hover { background: color-mix(in srgb, var(--green-soft) 45%, var(--surface-sunken)); }
+@container page (max-width: 1000px) {.company-page-grid { grid-template-columns: minmax(0, 1fr); }
+}.facts-line .date-field > button { display: inline-flex; }
+.page-head .btn, .page-head .menu-btn, .page-head [aria-label="更多"] { height: 40px; }
+.page-head [aria-label="更多"] { padding: 0; }
+.due-filters .select, .due-filters .sel, .due-filters > button[aria-haspopup], .due-filters [role="combobox"] { height: 36px; }
+.facts-line .date-field input { width: auto; }
+.pt-row, .pt-row.pt-share { grid-template-columns: minmax(150px, 1.4fr) minmax(120px, 1fr) 104px 112px 24px; }
+@container page (max-width: 640px) {.pt-row, .pt-row.pt-share { grid-template-columns: minmax(0, 1fr) minmax(72px, auto) 24px; }
+}.ga-stepper .field { width: 76px; text-align: center; }
+
+/* 来自 screens/layout557.css */
+.watermark-preview-picker > .select { min-width: 0; }
+
+/* 来自 screens/newCompany.css */
+@media (max-width: 1119px) {.company-create-sheet { max-height: min(712px, calc(100vh - 32px)); }
+}
+  /* 从 base 移来：选中滑块透明、离场残影定位、禁用按钮 */
+  .slide-host .on, .slide-host [aria-current="page"] { background: transparent; }
+  .popover.ghost-out { position: fixed; }
+  .btn[aria-disabled="true"] { background: var(--disabled-bg); color: var(--disabled-fg); border-color: var(--line); cursor: not-allowed; box-shadow: none; transform: none; }
+  .btn[aria-disabled="true"]:hover { background: var(--disabled-bg); }
+  .btn.quiet:disabled, .btn.quiet[aria-disabled="true"] { background: transparent; color: var(--disabled-fg); }
+
+  /* beta.20 选中态（Figma R2·A）：分段/标签 = 白底 + 中性描边 + 3px 厚底边；列表/导航 = 浅灰底 + 左侧 3px 绿竖条。绿色只留给主按钮和完成态 */
+  .slide-host > .slide-bg { box-shadow: inset 0 0 0 2px var(--line), inset 0 -3px 0 var(--line); }
+  .seg button.on, .v4-pills button.on, .v4-seg.on, .v4-toggle.on { background: var(--seg-on); color: var(--ink); border-color: transparent; box-shadow: inset 0 0 0 2px var(--line), inset 0 -3px 0 var(--line); }
+  .seg.slide-host button.on { background: transparent; box-shadow: none; }
+  .seg button.on, .v4-pills button.on { color: var(--ink); }
+
+  /* beta.20 吸顶紧凑态的按钮（需压过上面 .page-head .btn 的 40px） */
+  .company-page.is-stuck .page-head .btn.cp-head-action, .company-page.is-stuck .page-head [aria-label="更多"] { height: 32px; min-height: 32px; min-width: 0; padding: 0 var(--space-3); font-size: var(--fs-small); }
+  .company-page.is-stuck .page-head [aria-label="更多"] { width: 32px; padding: 0; }
+  /* ===== beta.23 选中态（Figma「选中态 · 替换左侧绿竖条」B）：整块浅绿底 + 2px 浅绿描边 + 4px 厚底边，深绿文字和图标；不再有左侧竖条。
+     描边和厚底边用 inset 阴影画，选中项高度不变，切换时不跳动 ===== */
+  /* beta.25 选中态 = 白色浮起块（Figma「beta.25 方案」B）：白底 + 2px 中性描边 + 4px 厚底边，正文色文字，图标用品牌绿 */
+  .nav-item[aria-current="page"], .s4-item.on, .v4-item.on, .cw2-action.on, .settings-nav .nav-item[aria-current="page"] {
+    background: var(--sel-bg); color: var(--sel-text); border-color: transparent;
+    box-shadow: inset 0 0 0 2px var(--sel-line), inset 0 -4px 0 var(--sel-line); }
+  .nav-item[aria-current="page"]::before, .s4-item.on::before, .v4-item.on::before, .qs-hit.on::before, .cw2-action.on::before { content: none; }
+  .nav-item[aria-current="page"] :is(svg, .lbl), .s4-item.on :is(svg, b, .t-row, .t-meta), .v4-item.on :is(svg, b, .t-row, .t-meta), .qs-hit.on :is(svg, .ellipsis, .t-meta), .cw2-action.on svg, .settings-nav .nav-item[aria-current="page"] svg { color: var(--sel-text); }
+  .nav-item[aria-current="page"] svg, .s4-item.on svg, .v4-item.on svg, .qs-hit.on svg, .cw2-action.on svg, .settings-nav .nav-item[aria-current="page"] svg { color: var(--sel-icon); }
+  .s4-item.on .t-meta, .v4-item.on .t-meta, .qs-hit.on .t-meta { color: var(--muted); }
+  /* beta.26 白底容器里的选中（快速搜索、菜单）：浅灰底 + 2px 细描边，不用白色浮起块 */
+  .qs-hit.on { background: var(--surface-sunken); color: var(--ink); box-shadow: inset 0 0 0 2px var(--line); }
+  .qs-hit.on::before { content: none; }
+  /* 变更向导：未选中项悬停只给浅灰底，不再浮起白块 */
+  .cw2-action:not(.on):hover { background: var(--surface-sunken); border-color: transparent; }
+}
+@layer fix {
+  .cwA .cw2-action.on { background: var(--surface-sunken); color: var(--ink); box-shadow: inset 0 0 0 2px var(--line); }
+  .cwA .cw2-action.on svg { color: var(--sel-icon); }
+  .cwA .cw2-action:not(.on):hover { background: var(--surface-sunken); }
+  /* 文件包行内分段：选中 = 白色浮起块，不用实心绿 */
+  .fate button.on, .fate button.on.wm { background: var(--sel-bg); color: var(--ink); box-shadow: inset 0 0 0 2px var(--sel-line), inset 0 -3px 0 var(--sel-line); }
+}
+
+/* ===== beta.29 · 按钮四类统一（Figma「按钮与小控件统一」A）：悬停一律浅灰，按下一律下沉；绿色只留给主按钮、完成和跳转链接 ===== */
+@layer fix {
+  /* TextButton：在这里做事的文字操作（全部展开、+ 就任一人、编辑模板…）= 正文色 */
+  .btn.quiet { color: var(--ink); }
+  .btn.quiet svg { color: var(--muted); }
+  .btn.quiet:hover:not(:disabled) { background: var(--surface-sunken); color: var(--ink); }
+  .btn.quiet:active:not(:disabled) { transform: translateY(1px); background: var(--line); }
+  /* .link 默认 = 行内文字操作（正文色 + 浅灰底反馈）；.link.nav = 跳到别处（绿字 + 下划线） */
+  .link, .v4-link { color: var(--ink); border-radius: var(--radius-xs); }
+  .link.muted { color: var(--muted); }
+  .link:hover:not(:disabled), .v4-link:hover { background: var(--surface-sunken); box-shadow: 0 0 0 3px var(--surface-sunken); color: var(--ink); }
+  .link:active:not(:disabled) { transform: translateY(1px); background: var(--line); box-shadow: 0 0 0 3px var(--line); }
+  .link.nav { color: var(--green-text); }
+  .link.nav:hover:not(:disabled) { background: transparent; box-shadow: none; text-decoration: underline; text-underline-offset: 3px; color: var(--green-text); }
+  .link.nav:active:not(:disabled) { background: transparent; box-shadow: none; }
+  .link:disabled { color: var(--disabled-fg); cursor: not-allowed; }
+  /* IconButton：32 方块，悬停浅灰；sunken 版（关闭）悬停加深；按下下沉 1px */
+  .icon-btn:hover:not(:disabled) { background: var(--surface-sunken); color: var(--ink); }
+  .icon-btn.sunken:hover:not(:disabled) { background: var(--line); }
+  .icon-btn:active:not(:disabled), .icon-btn-quiet:active, .close-x:active, .v4-x:active { transform: translateY(1px); }
+  .icon-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .icon-btn-quiet { color: var(--muted); }
+  .close-x, .v4-x { width: 32px; height: 32px; border-radius: var(--radius-input); background: var(--surface-sunken); }
+  .close-x:hover, .v4-x:hover { background: var(--line); color: var(--ink); }
+  /* 主按钮悬停稍亮（之前没有悬停反馈） */
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.05); }
+  /* 浅绿悬停一律改浅灰 */
+  .btn.icon.quiet:hover:not(:disabled), .btn.quiet.icon:hover:not(:disabled) { background: var(--surface-sunken); color: var(--ink); }
+  /* 行（整行可点）：按下时底色再深一档 */
+  .company-row:active, .hover-band:active, .row-open:active, .s4-item:active, .v4-item:active, .qs-hit:active { background: var(--surface-sunken); }
+  /* 补按下反馈 */
+  .side-search:active, .sync-chip:active, .fold:active, .select:active:not(:disabled), .files-owner-trigger:active { transform: translateY(1px); }
+  .check:active:not(:disabled) { transform: scale(.92); }
+  /* 侧栏顶部无类名按钮（收起侧栏 / Logo）补悬停 */
+  .side :is(button:not([class]), .brand button):hover { background: var(--surface-sunken); }
+  /* 标签没有绿色：v4-chip 的 ok / lime 改中性 */
+  .v4-chip.lime, .v4-chip.ok { background: var(--surface-sunken); color: var(--muted); }
+  /* 剩下几处“看起来是文字”的按钮：悬停变正文色 + 下划线（申报详情里的公司名、日历入口、表头排序） */
+  button.ellipsis:hover, button.muted.row:hover, th button.row:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  /* 还在用绿色表示“选中 / 悬停”的旧控件：选中改白色浮起块，悬停改正文色 */
+  .v4-seg.on, .v4-toggle.on, .choice-chip.on { background: var(--sel-bg); color: var(--ink); border-color: transparent; box-shadow: inset 0 0 0 2px var(--sel-line), inset 0 -4px 0 var(--sel-line); }
+  .sel-opt.on, .tabs button[aria-selected="true"] { color: var(--ink); }
+  .page-head .crumb button:not(.back-link):hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  /* rc.2：返回按钮是带框的按钮，悬停只加浅灰底，不出下划线 */
+  .page-head .crumb .back-link:hover { color: var(--ink); text-decoration: none; }
+  .node .fold:hover { border-color: var(--line-strong); color: var(--ink); }
+  .cp-add { color: var(--ink); border-radius: var(--radius-xs); }
+  .cp-add:hover { text-decoration: none; background: var(--surface-sunken); box-shadow: 0 0 0 3px var(--surface-sunken); }
+  .cp-add:active { transform: translateY(1px); }
+}
+
+/* beta.30 · 键盘焦点统一：所有焦点环同一颜色、同一粗细（输入框仍用边框 + 光晕表示聚焦） */
+@layer fix {
+  :focus-visible { outline-color: var(--focus); outline-width: 3px; }
+  .chart-viewport:focus-visible, .row-open:focus-visible { outline-offset: -3px; }
+}
+
+/* beta.31 · 分段控件与勾选框的悬停 / 按下反馈（之前只有选中滑块在动） */
+@layer fix {
+  .seg button:not(.on):hover:not(:disabled) { color: var(--ink); }
+  .seg button:active:not(:disabled) { transform: translateY(1px); }
+  button[role="checkbox"]:hover:not(:disabled) .mark:not(.on) { --rim: var(--line-strong); }
+  button[role="checkbox"]:active:not(:disabled) .mark { transform: scale(.92); }
+  .mark { transition: background-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform var(--press) var(--ease); }
+}
+@layer fix {
+  /* beta.31 申报日历：白底列表里的选中行按白底规则 = 浅灰底 + 细描边（之前是浅绿） */
+  .req[data-on] { background: var(--surface-sunken); box-shadow: inset 0 0 0 2px var(--line); }
+}
+@layer fix {
+  /* beta.31 · 禁用态统一（规范 1）：浅灰底 + 灰字、无厚底边、鼠标显示“禁止”；不用半透明 */
+  button:disabled, [aria-disabled="true"] { cursor: not-allowed; }
+  .btn:disabled { color: var(--disabled-fg); background: var(--disabled-bg); border-color: transparent; box-shadow: none; transform: none; filter: none; }
+  .btn.quiet:disabled { background: transparent; color: var(--disabled-fg); }
+  .icon-btn:disabled { opacity: 1; color: var(--disabled-fg); background: transparent; }
+  .seg button:disabled { color: var(--disabled-fg); }
+  .fate button:disabled, .choice-chip:disabled { color: var(--disabled-fg); }
+}
+
+@layer fix {
+/* rc.4：列表下方单独一行的“+ 添加…”轻按钮，图标与上面列表左边对齐（文字对齐，悬停底色向左溢出） */
+.fgroup > .frow > :is(span, div):only-child > .btn.quiet:only-child,
+.fgroup > .frow > .btn.quiet:only-child { margin-left: -13px; }
+}

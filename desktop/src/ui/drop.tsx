@@ -34,11 +34,11 @@ export function useDropTarget(onDrop?: (paths: string[]) => void) {
 }
 
 /** 包住一块区域：拖入时描 2px 黑框、内容轻微内缩，顶部出一行提示（#20）。 */
-export function DropTarget({ message, onDrop, children, style }: { message?: string; onDrop?: (paths: string[]) => void; children: ReactNode; radius?: number; style?: CSSProperties }) {
+export function DropTarget({ message, onDrop, children, style, className }: { className?: string; message?: string; onDrop?: (paths: string[]) => void; children: ReactNode; radius?: number; style?: CSSProperties }) {
   const { ref, targeted } = useDropTarget(onDrop);
   const showTarget = !!onDrop && targeted;
   return (
-    <div ref={ref} data-drop={onDrop ? true : undefined} className="drop-host" data-targeted={showTarget || undefined} style={{ position: "relative", ...style }}>
+    <div ref={ref} data-drop={onDrop ? true : undefined} className={`drop-host u-position-relative ${className ?? ""}`} data-targeted={showTarget || undefined} style={style}>
       {children}
       {showTarget && <div className="drop-tip" role="status">{message}</div>}
     </div>
@@ -47,9 +47,9 @@ export function DropTarget({ message, onDrop, children, style }: { message?: str
 
 function Paper({ rotate, x }: { rotate: number; x: number }) {
   return (
-    <div className="col" style={{ position: "absolute", left: x, top: 3, width: 84, height: 104, background: "var(--paper)", borderRadius: "var(--r-input)", padding: "16px 12px 0", gap: 4, transform: `rotate(${rotate}deg)`, boxShadow: "var(--paper-shadow)" }}>
-      <span style={{ height: 6, borderRadius: 3, background: "color-mix(in srgb, var(--emphasis) 80%, transparent)" }} />
-      {[0, 1, 2].map((i) => <span key={i} style={{ height: 6, borderRadius: 3, background: "var(--line)", marginTop: i === 0 ? 2 : 0 }} />)}
+    <div className="col u-position-absolute u-top-3px u-width-84px u-height-104px u-background-paper u-border-radius-r-input u-padding-16px-12px-0 u-gap-4px u-box-shadow-paper-shadow" style={{ left: x, transform: `rotate(${rotate}deg)` }}>
+      <span className="u-height-6px u-border-radius-radius-xs u-background-emphasis-80" />
+      {[0, 1, 2].map((i) => <span className="u-height-6px u-border-radius-radius-xs u-background-line" key={i} style={{ marginTop: i === 0 ? 2 : 0 }} />)}
     </div>
   );
 }
@@ -57,19 +57,18 @@ function Paper({ rotate, x }: { rotate: number; x: number }) {
 export function DropZone({ title, subtitle, action, onDrop }: { title: string; subtitle: string; action: () => void; onDrop: (paths: string[]) => void }) {
   const { ref, targeted } = useDropTarget(onDrop);
   return (
-    <div ref={ref} data-drop role="button" tabIndex={0} className="dropzone" onClick={action}
+    <div ref={ref} data-drop role="button" tabIndex={0} className="dropzone u-position-relative u-display-flex u-align-items-center u-gap-24px u-padding-40px u-border-radius-r-emblem u-background-lime u-color-on-lime u-cursor-pointer" onClick={action}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); action(); } }}
       title="拖入文件或文件夹，或点按选择文件" aria-label={`${title}。拖入文件或文件夹，或按回车选择文件`}
-      style={{ position: "relative", display: "flex", alignItems: "center", gap: 24, padding: 40, borderRadius: "var(--r-emblem)", background: "var(--lime)", color: "var(--on-lime)", cursor: "pointer" }}
       data-targeted={targeted || undefined}>
-      <div className="col grow" style={{ gap: 6 }}>
-        <span style={{ fontSize: 23, fontWeight: 800, letterSpacing: -0.5 }}>{title}</span>
-        <span className="t-body" style={{ opacity: .75 }}>{subtitle}</span>
+      <div className="col grow u-gap-6px">
+        <span className="u-font-size-fs-headline u-font-weight-fw-title u-letter-spacing-m0_5">{title}</span>
+        <span className="t-body u-opacity-0_75">{subtitle}</span>
       </div>
-      <div style={{ position: "relative", width: 150, height: 110, flex: "none" }} aria-hidden>
+      <div className="u-position-relative u-width-150px u-height-110px u-flex-none" aria-hidden>
         <Paper rotate={-8} x={0} /><Paper rotate={2} x={32} /><Paper rotate={10} x={64} />
       </div>
-      {targeted && <div aria-hidden style={{ position: "absolute", inset: 10, borderRadius: "var(--r-tile)", border: "2px dashed color-mix(in srgb, var(--on-lime) 50%, transparent)", pointerEvents: "none" }} />}
+      {targeted && <div className="u-position-absolute u-inset-10px u-border-radius-r-tile u-border-2px-dashed-on-lime-50 u-pointer-events-none" aria-hidden />}
     </div>
   );
 }

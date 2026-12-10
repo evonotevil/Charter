@@ -15,7 +15,7 @@ describe("5.5.8 文件反馈", () => {
 
   it("部分材料包去重后列出缺件", () => {
     expect(partialPacketFeedback(["公司章程", "公司章程", "董事名册"])).toBe(
-      "已生成部分材料包，缺少公司章程、董事名册。",
+      "已生成部分文件包，缺少公司章程、董事名册。",
     );
     expect(partialPacketFeedback(["", "  "])).toBeNull();
   });

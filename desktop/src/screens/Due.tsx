@@ -1,3 +1,5 @@
+import { archiveItemName, hasFile } from "../domain/models";
+import { defaultTemplate, renderMail, templatesOf } from "../domain/mailTemplate";
 // 申报日历：横幅、范围页签、按月时间线（打勾完成）+ 右侧详情（找谁办、对接人、邮件草稿）。
 
 import { companyTint, isNarrowWindow } from "../ui/uistyle";
@@ -9,7 +11,8 @@ import { filingChecklistCSV, type FilingChecklistRow } from "../domain/filingChe
 import { contactsOf } from "../domain/models";
 import { platform } from "../platform/platform";
 import { CALENDAR_SUBSCRIPTION_DAYS, writeCalendarFile } from "../services/packets";
-import { ActionMenu, Banner, Button, Card, DateField, PageHeader, PopoverRow, SelectField, Tabs, divider, header, item, TextField, useFocusReturn } from "../ui/kit";
+import { ActionMenu, Banner, Button, Card, DateField, PageHeader, Popover, PopoverRow, SelectField, Tabs, divider, header, item, TextField, useFocusReturn } from "../ui/kit";
+import { badgeText, useProgressive } from "../ui/kit";
 import { PickChip } from "./PropChips";
 import { useStageFile } from "./common";
 import { FilingDeadlinePill, leftText } from "./InfoCard";
@@ -26,15 +29,31 @@ type CompletionNotice = { id: number; key: string; text: string; undo: () => voi
 type BurstOrigin = { id: number; x: number; y: number };
 type PlayBurst = (button: HTMLButtonElement, id: number) => void;
 
+// beta.10：离开日历再回来（比如去公司页看一眼）时保留筛选。
+const dueMemory: { range?: Range; group: string; company: string; party: string } = { group: "", company: "", party: "" };
+
 export function DueView({ feedback }: { feedback: ReactNode }) {
   const { store, router } = useApp();
+  const [scopedCompany] = useState(() => router.dueCompanyScope);
+  useEffect(() => { router.dueCompanyScope = null; }, [router]);
   const [range, setRange] = useState<Range>(() => {
+    if (scopedCompany) return 0;
+    if (dueMemory.range !== undefined && !router.selectedObligationKey) return dueMemory.range;
     const requested = store.openObligations.find((o) => o.key === router.selectedObligationKey);
     return requested && D.daysBetween(store.today, requested.due) > 365 ? 0 : 365;
   });
+  // 5.6：按品牌、公司、中介筛选，可与时间范围叠加。
+  const [fGroup, setFGroupRaw] = useState(scopedCompany ? "" : dueMemory.group);
+  const [fCompany, setFCompany] = useState(scopedCompany ?? dueMemory.company);
+  // beta.10：换品牌时，公司条件如果不在新品牌里就清掉，界面、数量和导出始终一致。
+  const setFGroup = (g: string) => { setFGroupRaw(g); if (g && fCompany && !store.companyIDsForFilter(g)?.has(fCompany)) setFCompany(""); };
+  const [fParty, setFParty] = useState(scopedCompany ? "" : dueMemory.party);
+  useEffect(() => { Object.assign(dueMemory, { range, group: fGroup, company: fCompany, party: fParty }); }, [range, fGroup, fCompany, fParty]);
+  const groupScope = fGroup ? store.companyIDsForFilter(fGroup) : null;
   const list = useMemo(() => store.openObligations
     .filter((o) => !range || D.daysBetween(store.today, o.due) <= range)
-    .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.company.name.localeCompare(b.company.name))), [store.data, range, store.today]);
+    .filter((o) => (!groupScope || groupScope.has(o.company.id)) && (!fCompany || o.company.id === fCompany) && (!fParty || store.responsibleParty(o)?.id === fParty))
+    .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.company.name.localeCompare(b.company.name))), [store.data, range, store.today, fGroup, fCompany, fParty]);
   const sel = list.find((o) => o.key === router.selectedObligationKey) ?? list[0];
   const selectedKey = sel?.key ?? null;
   useEffect(() => {
@@ -70,10 +89,18 @@ export function DueView({ feedback }: { feedback: ReactNode }) {
 
   const months: { label: string; items: Obligation[] }[] = [];
   for (const o of list) {
+    if (o.due < store.today) {
+      if (months[0]?.label !== "已逾期") months.unshift({ label: "已逾期", items: [] });
+      months[0].items.push(o);
+      continue;
+    }
     const label = D.year(o.due) === D.year(store.today) ? `${D.month(o.due)}月` : `${D.year(o.due)}年${D.month(o.due)}月`;
     if (months[months.length - 1]?.label !== label) months.push({ label, items: [] });
     months[months.length - 1].items.push(o);
   }
+  // 5.6.0 RC：事项很多时分批渲染；当前选中项始终在已渲染范围内
+  const prog = useProgressive(list.length, `${range}|${fGroup}|${fCompany}|${fParty}`, 150, sel ? list.indexOf(sel) : 0);
+  let rendered = 0;
 
   const subscribe = async () => {
     let path: string;
@@ -119,11 +146,30 @@ export function DueView({ feedback }: { feedback: ReactNode }) {
   const [done, setDone] = useState<string[]>([]);
   const [leaving, setLeaving] = useState<Set<string>>(() => new Set());
   const playBurst = useRef<PlayBurst>(null);
+  // beta.16：列表复选框和详情菜单共用同一套办结后焦点：按当前可见事项的整体顺序取下一件（跨月、逾期分组连续），
+  // 没有下一件取上一件，列表空了落到页面标题。
+  const nextVisibleKey = (key: string) => {
+    const all = [...document.querySelectorAll<HTMLElement>(".due-page .req[data-mid]:not(.leaving)")];
+    const at = all.findIndex((r) => r.dataset.mid === key);
+    return at >= 0 ? (all[at + 1] ?? all[at - 1])?.dataset.mid : undefined;
+  };
+  const focusAfterFinish = (nextKey: string | undefined, onlyIfLost?: HTMLElement) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const a = document.activeElement as HTMLElement | null;
+      if (onlyIfLost && a && a !== document.body && a.isConnected && a !== onlyIfLost) return;
+      const target = nextKey ? document.querySelector<HTMLElement>(`[data-mid="${CSS.escape(nextKey)}"] .check`) : null;
+      (target ?? document.querySelector<HTMLElement>(".due-page .page-head h1"))?.focus();
+    }));
+  };
+  const finishFromDetail = (o: Obligation, receipt?: Document) => { const nextKey = nextVisibleKey(o.key); finish(o, receipt); focusAfterFinish(nextKey); };
   const tick = (o: Obligation, button: HTMLButtonElement) => {
+    // beta.14：完成后键盘焦点移到下一件（没有就上一件），不掉到页面顶部
+    const nextKey = nextVisibleKey(o.key);
     const sequence = completionQueue.current.schedule(o.key, (pendingSequence) => {
       setLeaving((current) => { const next = new Set(current); next.delete(o.key); return next; });
       finish(o, undefined, pendingSequence);
       setDone((d) => [...d, o.key]);
+      focusAfterFinish(nextKey, button);
     });
     if (sequence === null) return;
     setLeaving((current) => new Set(current).add(o.key));
@@ -141,11 +187,29 @@ export function DueView({ feedback }: { feedback: ReactNode }) {
     router.set("selectedObligationKey", key);
     requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`.req-main[data-key="${CSS.escape(key)}"]`)?.focus()));
   };
+  // 5.6：续期类事项（到期日来自某份文件）点圆圈先选“上传新证并完成”还是“只标完成”。
+  const [renewFor, setRenewFor] = useState<{ o: Obligation; anchor: HTMLButtonElement } | null>(null);
+  const [startRenewStage, renewStageNode] = useStageFile();
+  const renewalType = (o: Obligation) => o.rule.schedule.kind === "documentExpiry" ? o.rule.schedule.documentTypeID : undefined;
+  const uploadAndFinish = (o: Obligation) => {
+    const typeID = renewalType(o)!;
+    const current = store.ownedDocuments({ kind: "company", id: o.company.id }).filter((d) => d.typeID === typeID).sort((a, b) => ((a.expiryDate ?? "") < (b.expiryDate ?? "") ? 1 : -1))[0];
+    void startRenewStage({ owner: { kind: "company", id: o.company.id }, typeID, replaces: current, form: current?.form, onArchived: (n) => finish(o, n) });
+  };
   const tone = overdue ? "bad" : soon ? "warn" : "ok";
   return (
     <div className="page due-page"><div className="page-inner due-page-inner" ref={pageRef} data-drawer-layout={narrow || undefined}>
       <BurstLayer ref={playBurst} scrollArea={listRef} />
-      <PageHeader title="申报日历" subtitle={`全部公司 · 到期前 ${store.data.settings.reminderDays.join(" / ")} 天提醒`}>
+      {renewStageNode}
+      {renewFor && <Popover anchor={{ current: renewFor.anchor }} open onClose={() => setRenewFor(null)} align="end" ariaLabel="标为已完成">
+        <div className="col gap8 renew-pop">
+          <b className="t-subtitle">{renewFor.o.rule.name}</b>
+          <span className="t-meta muted">这件事办完会拿到新的{store.docType(renewalType(renewFor.o) ?? "")?.name ?? "文件"}。</span>
+          <PopoverRow title="上传新证并完成" icon="square.and.arrow.up" onClick={() => { const o = renewFor.o; setRenewFor(null); uploadAndFinish(o); }} />
+          <PopoverRow title="只标完成" icon="checkmark.circle" onClick={() => { const { o, anchor } = renewFor; setRenewFor(null); tick(o, anchor); }} />
+        </div>
+      </Popover>}
+      <PageHeader title="申报日历" subtitle={`${rangeLabels[range]} ${list.length} 件`}>
         <Button icon="bell" onClick={() => router.openSettings("reminders")}>提醒设置</Button>
         <ActionMenu icon="ellipsis" ariaLabel="更多" align="end" showsChevron={false} entries={[
           header(`当前清单 · ${rangeLabels[range]}`),
@@ -156,46 +220,57 @@ export function DueView({ feedback }: { feedback: ReactNode }) {
           item("生成申报日历订阅文件（.ics）", "calendar.badge.plus", () => void subscribe()),
         ]} />
       </PageHeader>
-      {overdue || soon ? <Banner tone={tone} icon={overdue ? "calendar.badge.clock" : "clock"} title={overdue ? `${overdue} 件已逾期` : `30 天内有 ${soon} 件`}>
-        {overdue ? "先联系中介处理逾期的事项，再看快到期的。" : "按日期一件件来，做完点右边的圆圈打勾。"}
-      </Banner> : <span className="t-meta muted" style={{ padding: "2px 2px 6px" }}>{list.length ? <>30 天内没有到期事项。接下来 <TweenNumber value={list.length} /> 件都在 30 天以后。</> : "这段时间没有要申报的事。"}</span>}
-      <Tabs<Range> value={range} onChange={setRange} tabs={[[90, rangeLabels[90]], [365, rangeLabels[365]], [0, rangeLabels[0]]]} />
+      {/* beta.18 FilterBar：品牌胶囊在左，“筛选”菜单合并公司和中介，范围分段在右；同一行最多三种控件 */}
+      <div className="row gap8 wrap due-filters filter-bar">
+        {store.data.groups.length > 0 && <div className="seg due-groups" role="group" aria-label="品牌"><button className={!fGroup ? "on" : ""} onClick={() => setFGroup("")}>全部</button>{store.data.groups.map((g) => <button key={g.id} className={fGroup === g.id ? "on" : ""} onClick={() => setFGroup(g.id)}><span className="gdot" style={{ background: store.brandColor(g) }} />{g.name}</button>)}</div>}
+        <span className="spacer" />
+        <ActionMenu title={`筛选${[fCompany, fParty].filter(Boolean).length ? ` · ${[fCompany, fParty].filter(Boolean).length}` : ""}`} icon="slider.horizontal.3" size="small" align="end" entries={[
+          header("公司"), item("全部公司", !fCompany ? "checkmark" : undefined, () => setFCompany("")),
+          ...store.data.companies.filter((c) => !groupScope || groupScope.has(c.id)).map((c) => item(c.name, fCompany === c.id ? "checkmark" : undefined, () => setFCompany(c.id))),
+          divider, header("中介"), item("全部中介", !fParty ? "checkmark" : undefined, () => setFParty("")),
+          ...store.data.parties.map((p) => item(p.name, fParty === p.id ? "checkmark" : undefined, () => setFParty(p.id))),
+          ...((fGroup || fCompany || fParty) ? [divider, item("清除筛选", "xmark", () => { setFGroup(""); setFCompany(""); setFParty(""); })] : []),
+        ]} />
+        <div className="seg" role="group" aria-label="时间范围">{([90, 365, 0] as Range[]).map((r) => <button key={r} className={range === r ? "on" : ""} aria-pressed={range === r} onClick={() => setRange(r)}>{rangeLabels[r]}</button>)}</div>
+      </div>
       {!list.length ? (
-        <Card><div className="celebrate"><span className="emblem"><Icon name="checkmark" size={30} strokeWidth={3} /></span><div className="t-headline">{done.length ? "全部完成！" : "这段时间没有申报事项"}</div><p className="muted">事项按公司的法域和成立日期自动排出。新建公司后这里会出现它的年审。</p></div></Card>
+        <Card><div className="celebrate"><span className="emblem"><Icon name="checkmark" size={30} strokeWidth={3} /></span><div className="t-headline">{done.length ? "全部完成！" : "这段时间没有申报事项"}</div><p className="muted">事项按公司的法域和成立日期自动排出。新建公司后这里会出现它的申报事项。</p></div></Card>
       ) : (
         <div className="two due-layout">
           <Card flush className="tour-due due-list-pane">
             <div ref={listRef} className="due-list-scroll" role="list" aria-label="申报事项">
-              {months.map((m) => (
+              {months.map((m) => { const from = rendered; rendered += m.items.length; if (from >= prog.limit) return null; return (
                 <div key={m.label}>
-                  <div className="tl-month"><span>{m.label}</span><span className="row gap10"><span className="num">{m.items.length} 件</span>{m === months[0] && <span className="muted" style={{ fontWeight: 500 }}>做完点右边的圆圈</span>}</span></div>
-                  {m.items.map((o) => {
+                  <div className={`tl-month ${m.label === "已逾期" ? "overdue" : ""}`}><span>{m.label}</span><span className="row gap10"><span className="num">{m.items.length} 件</span></span></div>
+                  {m.items.slice(0, prog.limit - from).map((o) => {
                     const on = o.key === sel?.key, left = D.daysBetween(store.today, o.due), party = store.responsibleParty(o);
                     return (
                       // 5.4：行本身不再是按钮；选中用 aria-current 标在行内的按钮上，“标为已完成”是并列的独立控件
                       <div key={o.key} data-mid={o.key} role="listitem" className={`req ${leaving.has(o.key) ? "leaving" : ""}`} data-on={on || undefined}>
                         <button type="button" className="req-main" aria-current={on ? "true" : undefined} data-key={o.key}
                           onClick={() => { router.set("selectedObligationKey", o.key); if (narrow) setDrawer(true); }}>
-                        <span className="date col"><span>{D.short(o.due)}</span><span className="t-meta muted" style={{ fontWeight: 600 }}>{D.weekdayName(o.due).replace("星期", "周")}</span></span>
-                        <span className="col" style={{ minWidth: 0 }}>
-                          <span className="title ellipsis" style={{ fontWeight: 700 }}>{o.rule.name}</span>
-                          <span className="row gap6 t-meta muted" style={{ minWidth: 0 }}><span className="v4-code" style={{ width: 22, height: 18, borderRadius: 5, fontSize: 9, ...companyTint(store, o.company.id) }}>{o.company.jurisdiction}</span><span className="ellipsis">{o.company.name}{party ? " · " + party.name : " · 未指定中介"}</span></span>
+                        <span className="date col"><span>{D.short(o.due)}</span><span className="t-meta muted req-weekday">{D.weekdayName(o.due).replace("星期", "周")}</span></span>
+                        <span className="col u-min-width-0">
+                          <span className="title ellipsis">{o.rule.name}</span>
+                          <span className="row gap6 t-meta muted u-min-width-0"><span className="v4-code req-jur">{badgeText(o.company.jurisdiction)}</span><span className="ellipsis">{o.company.name}</span></span>
                         </span>
-                        <FilingDeadlinePill days={left} />
+                        <span className="col req-right"><FilingDeadlinePill days={left} />
+                          <span className="t-meta muted ellipsis">{party ? party.name : "未指定中介"}</span></span>
                         </button>
                         <button className="check" role="checkbox" aria-checked={leaving.has(o.key)} aria-label={`标为已完成：${o.rule.name}`} title="标为已完成"
-                          onClick={(e) => { e.stopPropagation(); tick(o, e.currentTarget); }}>
+                          onClick={(e) => { e.stopPropagation(); if (renewalType(o)) setRenewFor({ o, anchor: e.currentTarget }); else tick(o, e.currentTarget); }}>
                           <Icon name="checkmark" size={14} strokeWidth={3.5} />
                         </button>
                       </div>
                     );
                   })}
                 </div>
-              ))}
+              ); })}
+              {prog.sentinel}
             </div>
           </Card>
-          {sel && !narrow && <div className="detail-pane"><DueDetail key={sel.key} o={sel} onFinish={finish} /></div>}
-          {sel && narrow && drawer && <DueDrawer onClose={() => { setDrawer(false); requestAnimationFrame(() => document.querySelector<HTMLElement>(`.req-main[data-key="${CSS.escape(sel.key)}"]`)?.focus()); }}><DueDetail key={sel.key} o={sel} onFinish={(o2, r) => { setDrawer(false); finish(o2, r); }} /></DueDrawer>}
+          {sel && !narrow && <div className="detail-pane"><DueDetail key={sel.key} o={sel} onFinish={finishFromDetail} /></div>}
+          {sel && narrow && drawer && <DueDrawer onClose={() => { setDrawer(false); requestAnimationFrame(() => document.querySelector<HTMLElement>(`.req-main[data-key="${CSS.escape(sel.key)}"]`)?.focus()); }}><DueDetail key={sel.key} o={sel} onFinish={(o2, r) => { const nextKey = nextVisibleKey(o2.key); setDrawer(false); finish(o2, r); focusAfterFinish(nextKey); }} /></DueDrawer>}
         </div>
       )}
       <div className="two due-feedback-layer">
@@ -274,7 +349,11 @@ function DueDetail({ o, onFinish }: { o: Obligation; onFinish: (o: Obligation, r
   const own = !!party && party.id !== o.company.defaultPartyID;
   const to = contacts[0];
   const hello = to ? (/[A-Za-z]/.test(to.name) ? `Hi ${to.name.split(" ")[0]},` : `${to.name}，您好：`) : "您好：";
-  const defaultMail = `主题：${o.company.name} ${o.rule.name}\n\n${hello}\n\n${o.company.name} 的${o.rule.name}将于 ${D.long(o.due)} 截止。麻烦确认所需材料和时间安排，谢谢。`;
+  const tpls = templatesOf(store.data.settings);
+  const [tplID, setTplID] = useState(defaultTemplate(store.data.settings).id);
+  const tpl = tpls.find((x) => x.id === tplID) ?? tpls[0];
+  const missingDocs = store.archive(o.company).filter((i) => i.custody !== "na" && !hasFile(i.state)).map((i) => archiveItemName(i)).join("、") || "无";
+  const defaultMail = renderMail(tpl, { 联系人: hello, 公司名: o.company.name, 申报事项: o.rule.name, 截止日: D.long(o.due), 剩余天数: String(Math.max(0, D.daysBetween(store.today, o.due))), 中介名称: party?.name ?? "", 缺件清单: missingDocs, 法域: store.jurisdictionName(o.company.jurisdiction), 我的署名: store.data.settings.mailSignature ?? "" });
   const [edit, setEdit] = useState<{ text: string; basedOn: string } | null>(null);
   const mail = edit?.text ?? defaultMail;
   const needsReview = !!edit && edit.basedOn !== defaultMail;
@@ -284,21 +363,24 @@ function DueDetail({ o, onFinish }: { o: Obligation; onFinish: (o: Obligation, r
   return (
     <section className="card due-detail" aria-label="事项详情">
       <div className="col gap6 due-detail-head appear">
-        <button className="t-label ellipsis" style={{ textAlign: "left", maxWidth: "100%" }} onClick={() => router.openCompany(o.company.id)}>{store.jurisdictionName(o.company.jurisdiction)} · {o.company.name}</button>
+        <button className="t-label ellipsis u-text-align-left u-max-width-100pct" onClick={() => router.openCompany(o.company.id)}>{store.jurisdictionName(o.company.jurisdiction)} · {o.company.name}</button>
         <div className="t-title">{o.rule.name}</div>
         <div className="muted t-meta">{D.long(o.due)}截止 · {leftText(D.daysBetween(store.today, o.due))}{o.rule.localName ? " · " + o.rule.localName : ""}</div>
       </div>
       <div className="due-detail-scroll">
-        <div className="row gap10 wrap" style={{ padding: "12px 14px", borderRadius: "var(--r-control)", background: "var(--surface-sunken)" }}>
-          <span className="col grow" style={{ minWidth: 0, gap: 2 }}>
-            <span className="row gap6" style={{ fontWeight: 600 }}><Icon name={o.record?.dateConfirmed ? "checkmark.circle" : "info.circle"} size={13} />{o.record?.dateConfirmed ? "日期已确认" : "日期按规则推算"}</span>
+        <div className="col gap10 due-sec">
+          <span className="v4-label">截止日期</span>
+          <div className="row gap10 wrap">
+          <span className="col grow u-min-width-0 u-gap-2px">
+            <span className="row gap6 u-font-weight-fw-strong"><Icon name={o.record?.dateConfirmed ? "checkmark.circle" : "info.circle"} size={13} />{o.record?.dateConfirmed ? "日期已确认" : "日期按规则推算"}</span>
             <span className="t-meta muted">{o.record?.dateConfirmed ? "可随时改。" : `${store.scheduleText(o.rule.schedule)}。和中介核对后确认或修改。`}</span>
           </span>
           <DateField value={o.due} onChange={(d) => d && store.confirmDue(o, d)} ariaLabel="申报截止日" allowsClear={false} minWidth={150} />
-          {!o.record?.dateConfirmed && <Button size="small" onClick={() => store.confirmDue(o)}>确认</Button>}
+          {!o.record?.dateConfirmed && <Button onClick={() => store.confirmDue(o)}>确认这个日期</Button>}
+          </div>
         </div>
-        <div className="col gap10" style={{ padding: 14, borderRadius: "var(--r-control)", background: "var(--surface-sunken)" }}>
-          <div className="row" style={{ justifyContent: "space-between" }}>
+        <div className="col gap10 due-sec">
+          <div className="row u-justify-content-space-between">
             <span className="v4-label">找谁办</span>
             {own ? <PickChip label="此事项单独指定" title="点按改回公司默认中介" width={220}>{(close) => <>
               <PopoverRow title={`改回公司默认中介${store.party(o.company.defaultPartyID) ? `（${store.party(o.company.defaultPartyID)!.name}）` : ""}`} icon="arrow.uturn.backward" onClick={() => { close(); store.resetObligationParty(o); }} />
@@ -307,28 +389,30 @@ function DueDetail({ o, onFinish }: { o: Obligation; onFinish: (o: Obligation, r
           <SelectField<string> minWidth={200} placeholder="选择中介" value={party?.id ?? ""} options={parties.map((p) => [p.id, p.name] as [string, string])}
             onChange={(id) => { store.setObligationParty(o, id); store.showToast("已为这一项指定中介，公司默认中介不变。"); }} />
           {contacts.map((c) => (
-            <div key={c.id} className="row" style={{ justifyContent: "space-between", gap: 8 }}>
-              <span className="ellipsis"><b style={{ fontWeight: 600 }}>{c.name}</b>{c.role ? " · " + c.role : ""}</span>
+            <div key={c.id} className="row u-justify-content-space-between u-gap-8px">
+              <span className="ellipsis"><b className="u-font-weight-fw-strong">{c.name}</b>{c.role ? " · " + c.role : ""}</span>
               <button className="link t-meta muted" title="复制邮箱" onClick={() => { void platform().copyText(c.email); store.showToast("邮箱已复制。"); }}>{c.email}</button>
             </div>
           ))}
-          {party && !contacts.length && <button className="link t-meta" style={{ textAlign: "left" }} onClick={() => router.openAgent(party.id)}>这家中介还没有对接人，去添加…</button>}
+          {party && !contacts.length && <span className="row gap8"><span className="t-meta muted grow">这家中介还没有对接人。</span><Button size="small" kind="quiet" onClick={() => router.openAgent(party.id)}>添加对接人</Button></span>}
           {party && (() => { const all = store.openForParty(party.id).filter((x) => x.key !== o.key); const late = all.filter((x) => x.due < store.today).length;
-            return all.length > 0 && <button className="row gap8 agent-load" onClick={() => router.openAgent(party.id)} title="打开这家中介">
-              <b className="t-figure" style={{ fontSize: 23 }}>{all.length}</b><span className="t-meta">这家中介手上还有 {all.length} 件{late ? `，其中 ${late} 件已逾期` : ""}，可以一封邮件一起问</span></button>; })()}
+            return all.length > 0 && <button className="link nav t-meta u-text-align-left" onClick={() => router.openAgent(party.id)} title="打开这家中介">这家中介还有 {all.length} 件{late ? `（${late} 件已逾期）` : ""}，可以一起问 ›</button>; })()}
         </div>
-        <div className="col gap6">
-          <span className="v4-label">邮件草稿（可改）</span>
+        <div className="col gap10 due-sec">
+          <span className="row gap8"><span className="v4-label grow">邮件</span><SelectField minWidth={150} value={tpl.id} onChange={(v) => { setTplID(v); setEdit(null); }} options={tpls.map((x) => [x.id, `模板：${x.name}`] as [string, string])} /><Button size="small" kind="quiet" onClick={() => router.openSettings("mailTemplates")}>编辑模板</Button></span>
           <TextField multiline rows={7} ariaLabel="邮件草稿" value={mail} onChange={(text) => setEdit(text === defaultMail ? null : { text, basedOn: defaultMail })} />
           {needsReview && <span role="status" className="t-meta amber-text">已保留你编辑的草稿。请核对截止日（{D.long(o.due)}）和收件人。</span>}
-        </div>
-      </div>
-      <div className="row gap8 due-detail-actions">
-        <Button kind="primary" style={{ flex: 1 }} icon="doc.on.doc" onClick={() => {
+          <div className="row u-justify-content-flex-end">
+          <Button size="small" icon="doc.on.doc" onClick={() => {
           void platform().copyText(mail);
           store.showToast(needsReview ? `已复制手工草稿，请核对截止日（${D.long(o.due)}）和收件人。` : to ? `已复制，粘贴到邮箱发给 ${to.name}。` : "邮件已复制。");
         }}>复制邮件</Button>
-        <ActionMenu title="标为已完成" icon="checkmark" align="end" entries={[
+          </div>
+        </div>
+      </div>
+      <div className="row gap8 due-detail-actions">
+        <span className="t-meta muted grow">办完后：</span>
+        <ActionMenu title="标为已完成" icon="checkmark" align="end" kind="primary" entries={[
           item("标为已完成", "checkmark", () => onFinish(o)),
           item("附上回执并完成…", "paperclip", () => void startStage({ typeID: "common.receipt", owner: { kind: "company", id: o.company.id }, onArchived: (d) => onFinish(o, d) })),
         ]} />

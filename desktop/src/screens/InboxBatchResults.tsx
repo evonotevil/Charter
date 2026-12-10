@@ -24,7 +24,7 @@ function advice(issue: InboxImportIssue): string {
     case "unreadable": return "确认有读取权限。云端文件请先下载到这台电脑，再重新拖入。";
     case "empty": return "将需要整理的文件放入这个文件夹后，再拖入。";
     case "copy": return "检查档案数据文件夹的可用空间和写入权限后，再拖入原件。";
-    case "save": return "文件副本已保留。请到「设置 → 备份与恢复」重试保存。";
+    case "save": return "文件副本已保留。请到“设置 → 备份与恢复”重试保存。";
   }
 }
 

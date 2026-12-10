@@ -2,46 +2,86 @@
 
 import { PercentField } from "./Editors";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { platform } from "../platform/platform";
+import { processInbox, updateInbox } from "../state/lifecycle";
 import { useApp } from "../state/hooks";
 import * as D from "../domain/day";
 import { type NodeRef, effectiveRule, ref, ruleApplies, sameRef } from "../domain/models";
 import { dueDates } from "../domain/engine";
 import { Icon } from "../ui/Icon";
-import { Avatar, Button, ConfirmSheet, DateField, JurisdictionBadge, Modal, Popover, SelectField, SheetScaffold } from "../ui/kit";
+import { Avatar, Button, ConfirmSheet, DateField, JurisdictionBadge, Modal, Popover, PopoverRow, Segmented, SelectField, SheetScaffold, StepBar } from "../ui/kit";
+import { OnboardProgress, OnboardUploadBody, onboardDone, onboardItems } from "./OnboardUpload";
+import { badgeText } from "../ui/kit";
 import { companyTint } from "../ui/uistyle";
 import "./newCompany.css";
+import { rolesFor } from "../domain/roles";
+import { JurisdictionForm } from "./Settings";
 
 type Holder = { kind: "existing"; ref: NodeRef } | { kind: "newCompany"; name: string; jurisdiction: string; entityForm?: string } | { kind: "newPerson"; name: string } | null;
+
+type ExtraHolder = { ref?: NodeRef; name: string; percent: number };
+/** 已有股东时新建法人股东：追加而不是替换。新公司成为主行（要选法域），原主行带着比例移到附加行。 */
+export function addNewCompanyHolder(st: { holder: Holder; percent: number; extras: ExtraHolder[] }, name: string, nameOf: (r: NodeRef) => string): { holder: Holder; percent: number; extras: ExtraHolder[] } {
+  const used = (st.holder ? st.percent : 0) + st.extras.reduce((a, x) => a + x.percent, 0);
+  const left = Math.max(0, Math.round((100 - used) * 100) / 100);
+  const fresh: Holder = { kind: "newCompany", name, jurisdiction: "" };
+  if (!st.holder) return { holder: fresh, percent: 100, extras: st.extras };
+  const h = st.holder;
+  if (h.kind === "newCompany") return st; // 一次只新建一家法人股东
+  const moved: ExtraHolder = h.kind === "existing" ? { ref: h.ref, name: nameOf(h.ref), percent: st.percent } : { name: h.name, percent: st.percent };
+  return { holder: fresh, percent: left, extras: [moved, ...st.extras] };
+}
 
 export function pendingCompanyPeopleInputs(shareholder: string, director: string) {
   return { shareholder: !!shareholder.trim(), director: !!director.trim() };
 }
 
-export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; groupID?: string }) {
+/** rc.8（P1-1）：关系起始日。未知 = 不写日期；自成立起 = 用成立日；指定 = 用户填的日期。 */
+type StartMode = "unknown" | "incorporation" | "date";
+/** rc.8（P2-1）：新建公司草稿。已填内容时 Esc / ✕ / 取消 关闭会存下，下次打开恢复；建立公司或点“清空”时删除。存在本机。 */
+type NewCompanyDraft = { name: string; jur: string; form: string; brand?: string; holder: Holder; extras: { ref?: NodeRef; name: string; percent: number }[]; percent: string;
+  dirs: string[]; roles: Record<string, string[]>; inc?: D.Day; reg: string; partyChoice: string | null; dirStart: StartMode; dirDate?: D.Day; holdStart: StartMode; holdDate?: D.Day; savedAt: string };
+const DRAFT_KEY = "newCompanyDraft";
+const readDraft = (): NewCompanyDraft | null => { try { const v = JSON.parse(platform().prefGet(DRAFT_KEY) ?? "null"); return v && typeof v === "object" ? v : null; } catch { return null; } };
+const writeDraft = (d: NewCompanyDraft | null) => { try { platform().prefSet(DRAFT_KEY, d ? JSON.stringify(d) : ""); } catch { /* 草稿只是便利功能 */ } };
+
+export function NewCompanySheet({ onClose, groupID, prefill, onCreated }: { onClose: () => void; groupID?: string;
+  /** rc.8（P2-2）：按待整理里的一份文件新建公司——带入识别出的公司名 / 法域；建好后回调（归档这份文件），不读写草稿 */
+  prefill?: { name?: string; jurisdiction?: string }; onCreated?: (companyID: string) => void }) {
   const { store, router } = useApp();
   const jurs = store.data.library.jurisdictions;
-  const [name, setName] = useState("");
+  const [restored, setRestored] = useState<NewCompanyDraft | null>(() => (prefill ? null : readDraft()));
+  const d0 = restored;
+  const [name, setName] = useState(d0?.name ?? prefill?.name ?? "");
   // 4.4：法域没有默认值，必须明确选；名称后缀只给建议。
-  const [jur, setJur] = useState("");
-  const [form, setForm] = useState("");
+  const [jur, setJur] = useState(d0?.jur ?? prefill?.jurisdiction ?? "");
+  const [form, setForm] = useState(d0?.form ?? "");
   const [initialGroup] = useState(() => groupID ?? (store.data.groups.length === 1 ? store.data.groups[0].id : undefined));
-  const [brand, setBrand] = useState<string | undefined>(initialGroup);
-  const [holder, setHolder] = useState<Holder>(null);
-  const [percent, setPercent] = useState("100");
+  const [brand, setBrand] = useState<string | undefined>(d0 ? d0.brand : initialGroup);
+  const [holder, setHolder] = useState<Holder>(d0?.holder ?? null);
+  const [extras, setExtras] = useState<{ ref?: NodeRef; name: string; percent: number }[]>(d0?.extras ?? []);
+  const [percent, setPercent] = useState(d0?.percent ?? "100");
   const [q, setQ] = useState("");
-  const [dirs, setDirs] = useState<string[]>([]);
+  const [dirs, setDirs] = useState<string[]>(d0?.dirs ?? []);
+  const [roles, setRoles] = useState<Record<string, string[]>>(d0?.roles ?? {});
+  const [addingJ, setAddingJ] = useState(false);
   const [dq, setDq] = useState("");
-  const [inc, setInc] = useState<D.Day | undefined>();
+  const [inc, setInc] = useState<D.Day | undefined>(d0?.inc);
   const incorporationInput = useRef<HTMLInputElement>(null);
-  const [reg, setReg] = useState("");
+  const [reg, setReg] = useState(d0?.reg ?? "");
+  const [dirStart, setDirStart] = useState<StartMode>(d0?.dirStart ?? "unknown");
+  const [dirDate, setDirDate] = useState<D.Day | undefined>(d0?.dirDate);
+  const [holdStart, setHoldStart] = useState<StartMode>(d0?.holdStart ?? "unknown");
+  const [holdDate, setHoldDate] = useState<D.Day | undefined>(d0?.holdDate);
   const suggestedParty = useMemo(() => {
     const count = new Map<string, number>();
     for (const c of store.data.companies) if (c.jurisdiction === jur && c.defaultPartyID) count.set(c.defaultPartyID, (count.get(c.defaultPartyID) ?? 0) + 1);
     return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   }, [jur, store.data.companies]);
-  const [partyChoice, setPartyChoice] = useState<string | null>(null);
+  const [partyChoice, setPartyChoice] = useState<string | null>(d0?.partyChoice ?? null);
   const partyID = partyChoice ?? suggestedParty ?? "";
   const [tried, setTried] = useState(false);
+  const [createdID, setCreatedID] = useState<string>();
   const qRef = useRef<HTMLInputElement>(null);
   const directorRef = useRef<HTMLInputElement>(null);
 
@@ -51,18 +91,30 @@ export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; gro
   const requestSearch = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
     event.preventDefault();
-    if (name || jur || form || reg || inc || holder || q || dq || dirs.length || percent !== "100" || brand !== initialGroup || partyChoice !== null) {
+    if (dirty) {
       setConfirmSearch(true);
     } else {
       openSearch();
     }
   };
+  const dirty = !!(name || jur || form || reg || inc || holder || q || dq || dirs.length || percent !== "100" || brand !== initialGroup || partyChoice !== null || dirStart !== "unknown" || holdStart !== "unknown");
+  const closeKeepingDraft = () => {
+    if (!createdID && !prefill) writeDraft(dirty ? { name, jur, form, brand, holder, extras, percent, dirs, roles, inc, reg, partyChoice, dirStart, dirDate, holdStart, holdDate, savedAt: new Date().toISOString() } : null);
+    onClose();
+  };
+  const clearDraft = () => {
+    writeDraft(null); setRestored(null);
+    setName(""); setJur(""); setForm(""); setBrand(initialGroup); setHolder(null); setExtras([]); setPercent("100"); setQ(""); setDirs([]); setRoles({}); setDq(""); setInc(undefined); setReg(""); setPartyChoice(null);
+    setDirStart("unknown"); setDirDate(undefined); setHoldStart("unknown"); setHoldDate(undefined); setTried(false);
+  };
+  const startFrom = (m: StartMode, date: D.Day | undefined, incDay: D.Day | undefined) => (m === "incorporation" ? incDay : m === "date" ? date : undefined);
   const entityForms = store.jurisdiction(jur)?.entityForms ?? [];
   const entityForm = form || entityForms[0] || "";
   const changeJurisdiction = (code: string) => {
     setJur(code);
     setForm("");
   };
+  const pendingPeople2 = [...(holder?.kind === "newPerson" ? [holder.name.trim()] : []), ...extras.filter((x) => !x.ref).map((x) => x.name.trim())].filter(Boolean);
   const holderName = holder?.kind === "existing" ? store.nameOf(holder.ref) : holder ? holder.name : "";
 
   const dues = useMemo(() => {
@@ -78,6 +130,8 @@ export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; gro
   const holderJurError = tried && holder?.kind === "newCompany" && !holder.jurisdiction ? "选择股东公司的法域" : null;
   const suggest = store.suggestJurisdiction(name);
   const hSuggest = holder?.kind === "newCompany" ? store.suggestJurisdiction(holder.name) : null;
+  const totalNow = Math.round(((Number(percent) || 0) + extras.reduce((a, x) => a + x.percent, 0)) * 100) / 100;
+  const leftNow = Math.round((100 - totalNow) * 100) / 100;
   const pct = Number(percent);
   const percentError = tried && holder && !(pct > 0 && pct <= 100);
   const pendingPeople = pendingCompanyPeopleInputs(q, dq);
@@ -91,6 +145,7 @@ export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; gro
     return g.tops.some((top) => sameRef(top, existingHolder)) ||
       (existingHolder.kind === "company" && store.rowsOf(g).some((row) => row.companyID === existingHolder.id && !row.unconnected));
   });
+  const roleNames = useMemo(() => { const base = ["董事", "总裁", "公司秘书", "财务主管", "授权代表"]; const fromJ = jur ? [...rolesFor(jur, entityForm, "manager"), ...rolesFor(jur, entityForm, "representative")].map((r) => r.name) : []; return [...new Set([...fromJ, ...base])].slice(0, 8); }, [jur, entityForm]);
   const submit = () => {
     setTried(true);
     if (!name.trim() || !jur) return;
@@ -102,7 +157,7 @@ export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; gro
       return;
     }
     if (holder?.kind === "newCompany" && !holder.jurisdiction) return;
-    if (holder && !(pct > 0 && pct <= 100)) return;
+    if (holder && (!(pct > 0 && pct <= 100) || totalNow > 100.005)) return;
     if (pendingShareholder || pendingPeople.director) {
       requestAnimationFrame(() => {
         const input = pendingShareholder ? qRef.current : directorRef.current;
@@ -111,18 +166,40 @@ export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; gro
       });
       return;
     }
-    const c = store.createCompanyFull({ name, jurisdiction: jur, entityForm, groupID: brand, partyID: partyID || undefined, percent: pct || 100, holder, directors: dirs, incorporationDate, registrationNumber: reg.trim() });
-    onClose();
-    router.update((r) => { r.section = "structure"; r.selectedCompanyID = c.id; r.showCalendar = false; });
+    const c = store.createCompanyFull({ name, jurisdiction: jur, entityForm, groupID: brand, partyID: partyID || undefined, percent: pct || 100, holder, extraHolders: extras.map((x) => ({ ref: x.ref, newPersonName: x.ref ? undefined : x.name, percent: x.percent })), directors: dirs, roles, incorporationDate, registrationNumber: reg.trim(),
+      directorsFrom: startFrom(dirStart, dirDate, incorporationDate), holdersFrom: startFrom(holdStart, holdDate, incorporationDate) });
+    if (!prefill) writeDraft(null);
+    onCreated?.(c.id);
+    // 5.6：建好后进入这家公司；同一个窗口滑到第二步上传常备文件。
+    router.openCompany(c.id);
+    if (onboardItems(store, c).length) setCreatedID(c.id); else onClose();
     const hasFilings = store.openObligations.some((o) => o.company.id === c.id);
-    store.showToast(`已建立 ${c.name}${hasFilings ? "，年审日期已排好" : ""}。`, () => store.undo());
+    store.showToast(`已建立 ${c.name}${hasFilings ? "，申报日期已排好" : ""}。`, () => store.undo());
   };
 
+  const created = createdID ? store.data.companies.find((x) => x.id === createdID) : undefined;
+  const wizardSteps = ["公司信息", "常备文件"];
+  const showSteps = !!created || (!!jur && store.templateItems(jur).length > 0);
+  if (created) return (
+    <Modal onClose={closeKeepingDraft}>
+      <SheetScaffold className="company-create-sheet" onCloseButton={closeKeepingDraft} title="新建公司" subtitle={created.name} width={880} height={820} fixedHeight
+        headerTrailing={<StepBar steps={wizardSteps} current={1} />}
+        leading={<OnboardProgress c={created} />}
+        trailing={<>{!store.data.documents.some((d) => d.owner.kind === "company" && d.owner.id === created.id) &&
+            <Button onClick={() => { store.undo(); setCreatedID(undefined); }} title="撤销这次建立，回到上一步修改；填写的内容都保留">上一步</Button>}
+          <Button kind="primary" onClick={onClose}>{onboardDone(store, created) ? "完成" : "稍后继续"}</Button></>}>
+        <div className="wiz-step"><OnboardUploadBody c={created} /></div>
+      </SheetScaffold>
+    </Modal>
+  );
   return (
-    <Modal onClose={onClose}>
-      <SheetScaffold className="company-create-sheet" title="新建公司" subtitle="填写注册名并选择法域，其余资料可稍后补全。"
-        width={1000} height={820} onSubmit={submit} onKeyDown={requestSearch}
-        trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" onClick={submit}>建立公司</Button></>}>
+    <Modal onClose={closeKeepingDraft}>
+      <SheetScaffold className="company-create-sheet" onCloseButton={closeKeepingDraft} title="新建公司" subtitle="填写注册名并选择法域，其余资料可稍后补全。"
+        width={880} height={820} fixedHeight onSubmit={submit} onKeyDown={requestSearch} headerTrailing={showSteps ? <StepBar steps={wizardSteps} current={0} /> : undefined}
+        leading={jur ? <span className="t-meta muted" title={dues.map(({ r, day }) => `${r.name}　${day ? D.long(day) : ""}`).join("\n")}>建好后会带出 {store.templateItems(jur).length} 份常备文件、{dues.length} 项申报</span> : undefined}
+        trailing={<><Button onClick={closeKeepingDraft}>取消</Button><Button kind="primary" onClick={submit}>{showSteps ? "建立公司，下一步" : "建立公司"}</Button></>}>
+        {restored && <div className="row gap10 nc-draft-note" role="status"><span className="grow">已恢复上次未填完的内容（{new Date(restored.savedAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}）</span>
+          <Button size="small" kind="quiet" onClick={clearDraft}>清空</Button></div>}
         <div className="company-create-layout">
           <section className="company-create-section company-registration" aria-label="公司登记">
             <h2 className="t-section">公司登记</h2>
@@ -135,6 +212,7 @@ export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; gro
               <div className="v4-field">法域 · 必选
                 <SelectField minWidth={0} ariaLabel="法域" indicator="chevron.down" placeholder="选择法域"
                   value={jur} onChange={changeJurisdiction} options={jurs.map((j) => [j.code, `${j.code} ${j.name}`])} />
+                <span><Button size="small" kind="quiet" icon="plus" onClick={() => setAddingJ(true)}>新建法域</Button></span>
                 {!jur && suggest && <span className="t-meta muted">建议 <button className="link" onClick={() => changeJurisdiction(suggest.code)}>{store.jurisdictionName(suggest.code)}</button>（{suggest.why}）</span>}
                 {jurError && <span className="danger-text t-meta" role="alert">{jurError}</span>}
               </div>
@@ -149,37 +227,11 @@ export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; gro
               <label className="v4-field">注册编号<input className="field" value={reg} onChange={(e) => setReg(e.target.value)} placeholder="可稍后补" /></label>
             </div>
           </section>
-          <aside className="company-create-preview" aria-label="建档预览">
-            <div className="company-preview-heading">
-              <h2 className="t-section">建档预览</h2>
-              <Button kind="quiet" size="small" ariaExpanded={previewOpen} ariaControls="company-draft-preview" onClick={() => setPreviewOpen(!previewOpen)}>
-                {previewOpen ? "收起预览" : dues.length ? `查看 ${dues.length} 项年审` : "查看预览"}
-              </Button>
-            </div>
-            <div id="company-draft-preview" className="company-preview-card" data-expanded={previewOpen}>
-              {jur && <div className="company-preview-identity">
-                <strong className="t-card">{name.trim() || "待填写注册名"}</strong>
-                <span className="muted">{[jur + " " + store.jurisdictionName(jur), entityForm].filter(Boolean).join(" · ")}</span>
-                <span className="t-meta muted">{groups.map((g) => g.name).join("、") || "暂未分组"}</span>
-              </div>}
-              <div className="company-preview-schedule">
-                <div className="row gap8"><strong className="t-subtitle grow">年审日期</strong>{jur && <span className="t-meta muted">{dues.length} 项</span>}</div>
-                {dues.length ? <ul>{dues.map(({ r, day }) => <li key={r.id}>
-                  <div><strong>{r.name}</strong>{(r.localName || r.responsibleHint) && <div className="t-meta muted">{r.localName || r.responsibleHint}</div>}</div>
-                  <time dateTime={day}>{D.long(day!)}</time>
-                </li>)}</ul> : <span className="t-meta muted">{jur ? "当前资料没有排出年审日期，可补充成立日期或核对适用规则。" : "选择法域后，这里会显示适用的年审事项。"}</span>}
-              </div>
-              {jur && <div className="company-preview-reminder">
-                {store.data.settings.reminderDays.length > 0 && <strong>到期前 {store.data.settings.reminderDays.join(" / ")} 天提醒</strong>}
-                <span className="t-meta muted">日期随法域和成立日期更新。</span>
-              </div>}
-            </div>
-          </aside>
           <section className="company-create-section company-people" aria-label="归属与人员">
             <h2 className="t-section">归属与人员</h2>
             <div className="company-field-pair">
-              <div className="v4-field">集团
-                <SelectField minWidth={0} ariaLabel="集团" indicator="chevron.down" value={brand ?? ""} onChange={(id) => setBrand(id || undefined)}
+              <div className="v4-field">品牌
+                <SelectField minWidth={0} ariaLabel="品牌" indicator="chevron.down" value={brand ?? ""} onChange={(id) => setBrand(id || undefined)}
                   options={[["", "自动归组"], ...store.data.groups.map((g): [string, string] => [g.id, g.name])]} />
                 {!brand && <span className="t-meta muted">有股东时按股东归属</span>}
               </div>
@@ -190,24 +242,33 @@ export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; gro
               </div>
             </div>
             <div className="v4-field">股东
-              {holder ? (
-                <div className="v4-line">
-                  <span className="v4-code">{holder.kind === "existing" && holder.ref.kind === "company" ? store.company(holder.ref.id)?.jurisdiction : holder.kind === "newCompany" ? (holder.jurisdiction || "?") : [...holderName][0]}</span>
-                  <span className="grow ellipsis" style={{ fontWeight: 600 }}>{holderName}{holder.kind !== "existing" ? "（新建）" : ""}</span>
-                  <PercentField invalid={!!percentError} value={parseFloat(percent) || 0} onChange={(n) => setPercent(String(n))} />
-                  <button className="v4-x" aria-label="移除股东" onClick={() => { setHolder(null); setQ(""); setTimeout(() => qRef.current?.focus()); }}><Icon name="xmark" size={10} /></button>
-                </div>
-              ) : (
-                <>
-                  <EntityCombo inputRef={qRef} value={q} onChange={setQ} kinds={["person", "company"]} ariaLabel="股东" placeholder="选择或新建个人、公司" invalid={!!shareholderInputError}
-                    onPick={(r) => { setHolder({ kind: "existing", ref: r }); setQ(""); }}
+              <div className="nc-holder-search"><EntityCombo inputRef={qRef} value={q} onChange={setQ} kinds={["person", "company"]} ariaLabel="股东" placeholder={holder ? (leftNow > 0 ? `添加股东（剩余 ${leftNow}%）` : "添加股东") : "选择或新建个人、公司"} invalid={!!shareholderInputError}
+                    onPick={(r) => { if (!holder) setHolder({ kind: "existing", ref: r }); else setExtras((l) => [...l, { ref: r, name: store.nameOf(r), percent: Math.max(0, leftNow) }]); setQ(""); }}
                     extra={(t) => [
-                      { key: "nc", label: `新建公司“${t}”`, sub: "要选法域", lead: <span className="v4-code dark">+</span>, run: () => { setHolder({ kind: "newCompany", name: t, jurisdiction: "" }); setQ(""); } },
-                      { key: "np", label: `新建个人“${t}”`, lead: <span className="v4-code dark" style={{ borderRadius: "50%" }}>+</span>, run: () => { setHolder({ kind: "newPerson", name: t }); setQ(""); } },
-                    ]} />
-                </>
-              )}
+                      ...(holder?.kind === "newCompany" ? [] : [{ key: "nc", label: `新建公司“${t}”`, sub: "要选法域", lead: <span className="v4-code dark">+</span>, run: () => {
+                        // beta.10：已有股东时追加，不替换。原股东连同比例移到下方，新公司占剩余比例。
+                        const next = addNewCompanyHolder({ holder, percent: Number(percent) || 0, extras }, t, store.nameOf.bind(store));
+                        setHolder(next.holder); setPercent(String(next.percent)); setExtras(next.extras); setQ(""); } }]),
+                      { key: "np", label: `新建个人“${t}”`, lead: <span className="v4-code dark u-border-radius-50pct">+</span>, run: () => { if (!holder) setHolder({ kind: "newPerson", name: t }); else setExtras((l) => [...l, { name: t, percent: Math.max(0, leftNow) }]); setQ(""); } },
+                    ]} /></div>
+              {holder && <div className="nc-people">
+                <div className="nc-person-row nc-pop">
+                  <span className="v4-code">{badgeText(holder.kind === "existing" && holder.ref.kind === "company" ? store.company(holder.ref.id)?.jurisdiction : holder.kind === "newCompany" ? (holder.jurisdiction || "?") : [...holderName][0])}</span>
+                  <span className="grow ellipsis u-font-weight-fw-strong">{holderName}{holder.kind !== "existing" ? "（新建）" : ""}</span>
+                  <PercentField invalid={!!percentError} value={parseFloat(percent) || 0} onChange={(n) => setPercent(String(n))} />
+                  <button type="button" className="icon-btn-quiet" aria-label="移除股东" onClick={() => { if (extras.length) { const [f, ...rest] = extras; setHolder(f.ref ? { kind: "existing", ref: f.ref } : { kind: "newPerson", name: f.name }); setPercent(String(f.percent)); setExtras(rest); } else { setHolder(null); setQ(""); } }}><Icon name="xmark" size={11} /></button>
+                </div>
+                {extras.map((x, i) => (
+                  <div key={i} className="nc-person-row nc-pop">
+                    <span className="v4-code">{x.ref?.kind === "company" ? badgeText(store.company(x.ref.id)?.jurisdiction) : [...x.name][0]}</span>
+                    <span className="grow ellipsis u-font-weight-fw-strong">{x.name}{x.ref ? "" : "（新建）"}{!x.percent && <span className="t-meta amber-text u-font-weight-fw-regular">　0% 不会记为股东</span>}</span>
+                    <PercentField value={x.percent} onChange={(n) => setExtras((l) => l.map((y, k) => k === i ? { ...y, percent: n } : y))} />
+                    <button type="button" className="icon-btn-quiet" aria-label="移除股东" onClick={() => setExtras((l) => l.filter((_, k) => k !== i))}><Icon name="xmark" size={11} /></button>
+                  </div>))}
+              </div>}
+              {holder && <span className={`t-meta nc-total ${totalNow > 100.005 ? "danger-text" : leftNow > 0 ? "muted" : "muted"}`} key={totalNow}>合计 {totalNow}%{totalNow > 100.005 ? "，超过 100%，请调整" : leftNow > 0 ? `，还剩 ${leftNow}% 未分配` : ""}</span>}
               {!holder && <span className="t-meta muted">可留空，建档后标为“股东待补”。</span>}
+              {holder && <StartDateRow label="持股起始日" mode={holdStart} onMode={setHoldStart} date={holdDate} onDate={setHoldDate} inc={inc} />}
               {shareholderInputError && <span className="t-meta danger-text" role="alert">请从候选中选择股东，选择“新建”，或清空后留空。</span>}
               {percentError && <span className="t-meta danger-text" role="alert">持股比例须大于 0，且不能超过 100%。</span>}
               {holder?.kind === "newCompany" && (
@@ -234,10 +295,17 @@ export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; gro
                 {dirs.map((d, i) => <span key={d + i} className="v4-chip">{d}<button aria-label={`移除 ${d}`} onClick={() => setDirs(dirs.filter((_, j) => j !== i))}><Icon name="xmark" size={9} /></button></span>)}
                 <EntityCombo bare inputRef={directorRef} value={dq} onChange={setDq} kinds={["person"]} ariaLabel="添加董事" placeholder={dirs.length ? "" : "选择或新建人员"} invalid={!!directorInputError}
                   exclude={dirs} onPick={(r) => { setDirs([...dirs, store.nameOf(r)]); setDq(""); }}
-                  extra={(t) => dirs.includes(t) ? [] : [{ key: "nd", label: `新建董事“${t}”`, lead: <span className="v4-code dark" style={{ borderRadius: "50%" }}>+</span>, run: () => { setDirs([...dirs, t]); setDq(""); } }]}
+                  extra={(t) => dirs.includes(t) ? [] : [
+                    ...pendingPeople2.filter((n) => n.includes(t) && !dirs.includes(n)).map((n) => ({ key: "pp" + n, label: n, sub: "刚新建的股东", lead: <span className="v4-code u-border-radius-50pct">{[...n][0]}</span>, run: () => { setDirs([...dirs, n]); setDq(""); } })),
+                    ...(pendingPeople2.includes(t) ? [] : [{ key: "nd", label: `新建董事“${t}”`, lead: <span className="v4-code dark u-border-radius-50pct">+</span>, run: () => { setDirs([...dirs, t]); setDq(""); } }])]}
                   onBackspaceEmpty={() => dirs.length && setDirs(dirs.slice(0, -1))} />
               </div>
               {directorInputError && <span className="t-meta danger-text" role="alert">请从候选中选择董事，或选择“新建董事”。</span>}
+              {dirs.length > 0 && <div className="nc-people">
+                {dirs.map((d, i) => <RolePickRow key={d + i} name={d} options={roleNames} value={roles[d] ?? ["董事"]}
+                  onChange={(next) => setRoles((m) => ({ ...m, [d]: next }))} onRemove={() => setDirs(dirs.filter((_, j) => j !== i))} />)}
+              </div>}
+              {dirs.length > 0 && <StartDateRow label="就任日" mode={dirStart} onMode={setDirStart} date={dirDate} onDate={setDirDate} inc={inc} />}
             </div>
           </section>
         </div>
@@ -245,6 +313,7 @@ export function NewCompanySheet({ onClose, groupID }: { onClose: () => void; gro
       {confirmSearch && <ConfirmSheet title="离开新建公司并搜索？" message="离开后，这次填写的公司资料会被丢弃。"
         cancelTitle="继续填写" confirmTitle="放弃草稿并搜索" destructive focusCancel
         onClose={() => setConfirmSearch(false)} onConfirm={openSearch} />}
+      {addingJ && <JurisdictionForm onClose={() => setAddingJ(false)} onAdded={(code) => changeJurisdiction(code)} />}
     </Modal>
   );
 }
@@ -276,7 +345,7 @@ function EntityCombo({ value, onChange, kinds, onPick, extra, placeholder, ariaL
   let i = -1;
   const opt = (key: string, lead: React.ReactNode, label: string, sub?: string) => { i++; const n = i; return (
     <button key={key} type="button" role="option" aria-selected={n === hi} className={`sel-opt ${n === hi ? "hi" : ""}`} onMouseDown={(e) => e.preventDefault()} onMouseMove={() => setHi(n)} onClick={() => go(n)}>
-      <span className="sel-lead">{lead}</span><span className="col grow" style={{ minWidth: 0 }}><span className="ellipsis">{label}</span>{sub && <span className="t-meta muted ellipsis">{sub}</span>}</span>
+      <span className="sel-lead">{lead}</span><span className="col grow u-min-width-0"><span className="ellipsis">{label}</span>{sub && <span className="t-meta muted ellipsis">{sub}</span>}</span>
     </button>); };
   return (
     <div className={bare ? "company-combo bare" : "company-combo"} ref={anchor}>
@@ -292,7 +361,7 @@ function EntityCombo({ value, onChange, kinds, onPick, extra, placeholder, ariaL
           else if (e.key === "Backspace" && !value) onBackspaceEmpty?.();
         }} />
       <Popover anchor={anchor} open={open && rows.length > 0} onClose={() => setOpen(false)} style={{ width: anchor.current?.offsetWidth }}>
-        <div className="col sel-list" role="listbox" style={{ maxHeight: 248 }}>
+        <div className="col sel-list u-max-height-248px" role="listbox">
           {people.length > 0 && <span className="sel-group">人员<span className="num"> {people.length}</span></span>}
           {people.map((p) => opt("p" + p.id, <Avatar name={p.name} size={22} />, p.name, store.personHint(p.id)))}
           {companies.length > 0 && <span className="sel-group">公司<span className="num"> {companies.length}</span></span>}
@@ -303,4 +372,50 @@ function EntityCombo({ value, onChange, kinds, onPick, extra, placeholder, ariaL
       </Popover>
     </div>
   );
+}
+
+/** 5.6 beta.4（18A）：每人一行，右侧是职务多选下拉。 */
+function RolePickRow({ name, options, value, onChange, onRemove }: { name: string; options: string[]; value: string[]; onChange: (v: string[]) => void; onRemove: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="nc-person-row">
+      <Avatar name={name} size={28} />
+      <span className="grow ellipsis u-font-weight-fw-strong">{name}</span>
+      <button ref={ref} type="button" className="nc-role-select" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+        <span className="ellipsis">{value.join("、")}</span><Icon name="chevron.down" size={11} />
+      </button>
+      <Popover anchor={ref as any} open={open} onClose={() => setOpen(false)} align="end" minWidth={220} ariaLabel={`${name} 的职务`}>
+        {options.map((r) => { const on = value.includes(r); return <PopoverRow key={r} title={r} checked={on}
+          onClick={() => { const next = on ? value.filter((x) => x !== r) : [...value, r]; if (next.length) onChange(next); }} />; })}
+      </Popover>
+      <button type="button" className="icon-btn-quiet" aria-label={`移除 ${name}`} onClick={onRemove}><Icon name="xmark" size={11} /></button>
+    </div>
+  );
+}
+
+
+/** rc.8（P1-1）：关系起始日。默认“未知”；“自公司成立起”需要先填成立日期。 */
+function StartDateRow({ label, mode, onMode, date, onDate, inc }: { label: string; mode: StartMode; onMode: (m: StartMode) => void; date?: D.Day; onDate: (d?: D.Day) => void; inc?: D.Day }) {
+  const eff = mode === "incorporation" && !inc ? "unknown" : mode;
+  return <div className="col gap6 nc-start">
+    <div className="row gap10 u-flex-wrap-wrap"><span className="entry-mini">{label}</span>
+      <Segmented ariaLabel={label} radio value={eff} onChange={onMode} options={[["unknown", "未知"], ["incorporation", "自公司成立起"], ["date", "指定日期"]]} />
+      {eff === "date" && <DateField value={date} onChange={onDate} ariaLabel={label} />}</div>
+    <span className="t-meta muted">{eff === "unknown" ? (mode === "incorporation" ? "先填成立日期，才能选“自公司成立起”。" : "未知时公司页显示“—”，可稍后补；不会自动填成立日。") : eff === "incorporation" ? `按成立日 ${D.long(inc!)} 记录。` : ""}</span>
+  </div>;
+}
+
+
+/** rc.8（P2-2）：从待整理“选公司”进来：按这份文件新建公司，建好后把文件归到这家公司并归档。 */
+export function NewCompanyFromInbox({ inboxID, onClose }: { inboxID: string; onClose: () => void }) {
+  const { store } = useApp();
+  const item = store.data.inbox.find((x) => x.id === inboxID);
+  const guess = item?.companyNameGuess?.trim();
+  const jur = guess ? store.suggestJurisdiction(guess)?.code : undefined;
+  return <NewCompanySheet onClose={onClose} prefill={{ name: guess, jurisdiction: jur }} onCreated={(cid) => {
+    if (!item) return;
+    updateInbox(store, [item.id], { owner: ref("company", cid) });
+    void processInbox(store, [item.id]).then((r) => { if (r.archived.length) store.showToast(`已建立公司并归档“${item.fileName}”。`); });
+  }} />;
 }

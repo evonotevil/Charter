@@ -1,3 +1,4 @@
+import { sha256File } from "../services/hash";
 // 跨多个集合的流程：变更记录、导入导出配置、待确认文件、未完成的导入。
 
 import * as D from "../domain/day";
@@ -116,7 +117,7 @@ export function configImportDiff(s: Store, b: ConfigBundle, mode: "merge" | "rep
   part("法域", b.library.jurisdictions, L.jurisdictions, (x: Jurisdiction) => x.code);
   part("文件类型", b.library.documentTypes, L.documentTypes, (x: DocumentType) => x.id);
   part("规则", b.library.rules, L.rules, (x) => x.id);
-  part("用途", b.library.packets, L.packets, (x) => x.id);
+  part("模板", b.library.packets, L.packets, (x) => x.id);
   const ai = b.library.archiveItems ?? {}, cai = L.archiveItems ?? {};
   const aiChanged = Object.keys(ai).filter((k) => !same(ai[k], cai[k])).length
     + (mode === "replace" ? Object.keys(cai).filter((k) => !(k in ai)).length : 0);
@@ -189,6 +190,8 @@ export interface StagedFile {
   replaces?: Document;
   form: string;
   onArchived?: (d: Document) => void;
+  /** beta.10：内容和已归档的某份文件完全相同。 */
+  duplicateOf?: Document;
 }
 
 export function recognitionContext(s: Store): RecognitionContext {
@@ -213,6 +216,8 @@ export async function stage(s: Store, path: string, opts: { typeID?: string; own
   const r = await recognizeFile(copy, recognitionContext(s));
   const f: StagedFile = { id, path: copy, originalName: basename(path), recognition: r, typeID: opts.typeID ?? r.typeID, owner: opts.owner,
     replaces: opts.replaces, form: opts.form ?? "扫描件", onArchived: opts.onArchived };
+  const hash = await sha256File(copy).catch(() => undefined);
+  if (hash) f.duplicateOf = s.data.documents.find((d) => d.sha256 === hash);
   staged.set(id, f);
   return f;
 }
@@ -249,6 +254,7 @@ export async function quickArchive(s: Store, paths: string[], companyID: string)
   if (!c) return paths;
   const left: string[] = [];
   const done: string[] = [];
+  const dup: string[] = [];
   for (const path of paths) {
     let f: StagedFile;
     try { f = await stage(s, path, { owner: { kind: "company", id: companyID } }); } catch { left.push(path); continue; }
@@ -257,6 +263,13 @@ export async function quickArchive(s: Store, paths: string[], companyID: string)
     const fits = !!t && t.owner === "company" && (!t.jurisdictions.length || t.jurisdictions.includes(c.jurisdiction));
     const conflict = (r.companyID && r.companyID !== companyID) || (r.jurisdiction && r.jurisdiction !== c.jurisdiction);
     if (!fits || conflict) { await discardStaged(f.id); left.push(path); continue; }
+    // beta.10：同一份内容不再生成第二个版本。
+    const hash = await sha256File(path).catch(() => undefined);
+    const same = hash ? s.data.documents.find((d) => d.sha256 === hash) : undefined;
+    if (same) { await discardStaged(f.id); dup.push(s.docType(same.typeID)?.name ?? "文件"); continue; }
+    // beta.10：会替换现行版本时一律交给确认窗口，让用户看到新旧两份的差异再决定。
+    const current = s.data.documents.find((d) => d.typeID === f.typeID && d.owner.kind === "company" && d.owner.id === companyID && !d.supersededBy);
+    if (current) { await discardStaged(f.id); left.push(path); continue; }
     try {
       const doc = await commitStaged(s, f.id, { typeID: f.typeID!, owner: { kind: "company", id: companyID }, issued: r.issueDate, expiry: r.expiryDate, form: f.form });
       const name = s.docType(doc.typeID)?.name ?? "文件";
@@ -264,6 +277,7 @@ export async function quickArchive(s: Store, paths: string[], companyID: string)
       done.push(name + (doc.expiryDate ? `（${D.long(doc.expiryDate)}到期${touches ? "，到期已更新" : ""}）` : doc.issueDate ? `（${D.long(doc.issueDate)}签发）` : ""));
     } catch { left.push(path); }
   }
+  if (dup.length) s.showToast(`${dup.join("、")}的内容和已归档的文件完全相同，没有重复归档。`);
   if (done.length > 1) s.showToast(`已归档 ${done.length} 份：${done.join("、")}。`);
   else if (done.length === 1) s.showToast(`已归档${latinPadStart(done[0])}。可在档案清单里修改。`, () => s.undo());
   return left;

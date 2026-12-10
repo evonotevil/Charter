@@ -1,3 +1,6 @@
+import { NewCompanyFromInbox } from "./NewCompany";
+import { OnboardUpload } from "./OnboardUpload";
+import { ChangeWizard, changeTypeForKind } from "./ChangeWizard";
 // 按 router.sheet 显示对应的弹窗。
 
 import { useApp } from "../state/hooks";
@@ -20,6 +23,7 @@ export function SheetHost() {
   const key = JSON.stringify(s);
   switch (s.kind) {
     case "newCompany": return <NewCompanySheet key={key} onClose={close} />;
+    case "newCompanyFromInbox": return <NewCompanyFromInbox key={key} inboxID={s.inboxID} onClose={close} />;
     case "newCompanyInGroup": return <NewCompanySheet key={key} groupID={s.group} onClose={close} />;
     case "editCompany": return <CompanyEditor key={key} companyID={s.companyID} onClose={close} />;
     case "newGroup": { queueMicrotask(() => { router.sheet = null; router.openSettings("groups", "new"); }); return null; }
@@ -36,8 +40,9 @@ export function SheetHost() {
     case "resumeImport": return <ImportView key={key} paths={[]} resume context={store.pendingImport?.context ?? null} onClose={close} />;
     case "packet": return <PacketView key={key} companyID={s.companyID} onClose={close} />;
     case "packetFor": return <PacketView key={key} companyID={s.companyID} purposeID={s.purposeID} recipient={s.recipient} preset={s.preset} onClose={close} />;
-    case "change": { const id = s.companyID; queueMicrotask(() => { router.sheet = null; router.openCompany(id); }); return null; }
-    case "changeFrom": { const id = s.companyID; queueMicrotask(() => { router.sheet = null; router.openCompany(id); }); return null; }
+    case "onboardUpload": return <OnboardUpload key={key} companyID={s.companyID} onClose={close} />;
+    case "change": return <ChangeWizard key={key} companyID={s.companyID} onClose={close} />;
+    case "changeFrom": return <ChangeWizard key={key} companyID={s.companyID} initialType={changeTypeForKind(s.changeKind)} appointmentID={s.appointmentID} onClose={close} />;
     case "obligation": { const k = s.key; queueMicrotask(() => { router.sheet = null; router.openDue(k); }); return null; }
     case "document": return <DocumentSheet key={key} documentID={s.id} onClose={close} />;
     case "confirmRule": queueMicrotask(() => { router.sheet = null; router.openSettings("rules"); }); return null;

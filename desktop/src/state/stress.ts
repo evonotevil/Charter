@@ -83,3 +83,18 @@ export async function installStressData(s: Store) {
     if (groups[0]) groups[0] && d.groups[0].extraCompanyIDs.push(companies[0].id);
   }, { label: "载入压力测试数据" });
 }
+
+/** 5.6.0 RC：性能压测（只在浏览器预览里用：?sample&big=1000）。把现有档案复制到约 n 家公司。 */
+export function installBigData(s: Store, n: number) {
+  const base = structuredClone(s.data);
+  const copies = Math.ceil(n / Math.max(1, base.companies.length));
+  s.commit((d) => {
+    for (let k = 1; k < copies; k++) {
+      const id = (x: string) => `${x}-${k}`;
+      for (const c of base.companies) d.companies.push({ ...structuredClone(c), id: id(c.id), name: `${c.name} ${k}` });
+      for (const p of base.people) d.people.push({ ...structuredClone(p), id: id(p.id), name: `${p.name}${k}` });
+      for (const h of base.holdings) d.holdings.push({ ...structuredClone(h), id: id(h.id), companyID: id(h.companyID), holder: { ...h.holder, id: id(h.holder.id) } });
+      for (const a of base.appointments) d.appointments.push({ ...structuredClone(a), id: id(a.id), companyID: id(a.companyID), personID: id(a.personID) });
+    }
+  }, { label: "压测数据" });
+}

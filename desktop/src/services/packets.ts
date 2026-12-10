@@ -10,7 +10,7 @@ import { extname, platform } from "../platform/platform";
 import type { Store } from "../state/store";
 import { writePDF, writeUnique, writeXLSX, writeZip, type PDFSection } from "./files";
 import { writePacketChecklistPDF, type PacketChecklistData } from "./packetChecklistPDF";
-import { type WMContext, flattenPDF, inspectPDF, kindOf, resolveText, watermarkImage, reencodeImage, watermarkPDF } from "./watermark";
+import { type WMContext, flattenPDF, imageToPDF, inspectPDF, kindOf, resolveText, watermarkImage, reencodeImage, watermarkPDF } from "./watermark";
 import { englishDocName } from "../domain/docnames";
 
 // MARK: 文件包
@@ -25,11 +25,15 @@ export interface PacketItem {
   problem?: string;
   included: boolean;
   maxAgeMonths?: number;
+  /** rc.6（规范 18）：模板外、这次从档案里临时添加的文件 */
+  extra?: boolean;
+  /** rc.6：临时添加的文件按文件本身命名（同类多份时区分） */
+  label?: string;
 }
-export const packetItemID = (i: PacketItem) => i.category + "|" + (i.isPersonal && i.ownerID ? `person:${i.ownerID}` : i.ownerName);
+export const packetItemID = (i: PacketItem) => i.extra && i.document ? `extra:${i.document.id}` : i.category + "|" + (i.isPersonal && i.ownerID ? `person:${i.ownerID}` : i.ownerName);
 /** 5.5.4 及以前按姓名生成的标识；读取旧的“跳过水印”设置时一并识别。 */
 export const legacyPacketItemID = (i: PacketItem) => i.category + "|" + i.ownerName;
-export const packetItemTitle = (i: PacketItem, typeName?: string) => (i.isPersonal ? `${typeName ?? i.category}（${i.ownerName}）` : typeName ?? i.category);
+export const packetItemTitle = (i: PacketItem, typeName?: string) => i.label ?? (i.isPersonal ? `${typeName ?? i.category}（${i.ownerName}）` : typeName ?? i.category);
 
 export function recencyText(i: PacketItem): string {
   if (i.maxAgeMonths === undefined) {
@@ -43,7 +47,29 @@ export const packetIncluded = (items: PacketItem[]) => items.filter((i) => i.inc
 export const packetMissing = (items: PacketItem[]) => items.filter((i) => !(i.included && i.document));
 export const packetReason = (i: PacketItem) => i.problem ?? (i.document ? "未选入" : "还没有这份文件");
 
+/** rc.6（规范 18）：模板里这家公司不需要的类别——法域没有这类文件，或档案里标了“不适用”。不算缺，清单下方汇总一行。 */
+export function packetSkipped(t: PacketTemplate, c: Company, s: Store): { category: string; reason: string }[] {
+  const docs = s.ownedDocuments(ref("company", c.id));
+  const archive = s.archive(c);
+  const out: { category: string; reason: string }[] = [];
+  for (const cat of t.categories) {
+    if (docs.some((d) => s.docType(d.typeID)?.category === cat)) continue;
+    const types = s.data.library.documentTypes.filter((x) => x.category === cat && x.owner === "company");
+    if (types.length && !types.some((x) => !x.jurisdictions.length || x.jurisdictions.includes(c.jurisdiction))) { out.push({ category: cat, reason: `${s.jurisdictionName(c.jurisdiction)}公司不需要` }); continue; }
+    // rc.10（P1-2）：与公司页“设置需要哪些材料”读同一份设置
+    const marked = archive.filter((a) => a.type?.category === cat);
+    if (marked.length && marked.every((a) => a.custody === "na" || isNotApplicable(a.state))) out.push({ category: cat, reason: "已设为不适用或不归我保管" });
+  }
+  return out;
+}
+
+/** rc.6：从档案临时添加的一份文件 */
+export function packetExtraItem(doc: Document, c: Company, s: Store, label: string): PacketItem {
+  return { category: s.docType(doc.typeID)?.category ?? "其他", ownerName: c.name, isPersonal: false, document: doc, included: true, extra: true, label };
+}
+
 export function packetItems(t: PacketTemplate, c: Company, s: Store): PacketItem[] {
+  const skipped = new Set(packetSkipped(t, c, s).map((x) => x.category));
   const out: PacketItem[] = [];
   const docs = s.ownedDocuments(ref("company", c.id));
   const archive = s.archive(c);
@@ -60,6 +86,7 @@ export function packetItems(t: PacketTemplate, c: Company, s: Store): PacketItem
   };
   const maxAgeOf = (doc?: Document) => (doc && s.docType(doc.typeID)?.validity === "monthsAfterIssue" ? t.maxAgeMonths : undefined);
   for (const cat of t.categories) {
+    if (skipped.has(cat)) continue;
     const doc = docs.find((d) => s.docType(d.typeID)?.category === cat);
     let problem: string | undefined;
     if (!doc) {
@@ -131,7 +158,7 @@ export async function wmEligibility(item: PacketItem, s: Store, reviewBytes = fa
 }
 
 export class PacketSourceChangedError extends Error {
-  constructor(readonly fileTitle: string) { super(`「${fileTitle}」的原件已更新或移走，请重新核对后生成材料包。`); }
+  constructor(readonly fileTitle: string) { super(`「${fileTitle}」的原件已更新或移走，请重新核对后生成文件包。`); }
 }
 export const emptyWatermarkMessage = "请至少添加一项水印文字或标签。";
 
@@ -244,6 +271,11 @@ export async function buildPacket(items: PacketItem[], t: PacketTemplate, c: Com
     }
     if (item.maxAgeMonths !== undefined) notes.push(recencyText(item));
     if (item.problem) notes.push(item.problem);
+    // rc.10（P1-5）：图片也输出成 PDF（每份材料一个可打开的 PDF）
+    if (kind === "image" && !omit && !failure) {
+      try { data = await imageToPDF(data, ext); ext = "pdf"; notes.push("图片已转为 PDF"); }
+      catch { if (!signal?.aborted) notes.push("图片无法转为 PDF，原样放入"); }
+    }
     onItem?.(i, "done", omit ? "未放入" : marked ? "已加水印" : cleaned ? "已清除文件信息" : "原样放入");
     return { item, title, fileName: `${safeName(title)}.${ext}`, data, marked, cleaned, flattened, note: notes.join(" · "), failure, omit };
   };
@@ -291,9 +323,12 @@ export async function buildPacket(items: PacketItem[], t: PacketTemplate, c: Com
   entries.unshift({ path: `${finalBase}/00 目录.pdf`, data: toc });
   abort();
   const zip = await writeZip(entries, (a, b) => onProgress?.(included.length, included.length + 1, `压缩 ${a} / ${b}`));
+  abort();
   let out: string;
   if (opts.outPath) { await p.writeBytes(opts.outPath, zip); out = opts.outPath; }
   else out = await writeUnique(opts.outDir ?? s.folder.packetsDir, safeName(opts.outName?.replace(/\.zip$/i, "").trim() || finalBase), "zip", zip);
+  // beta.14：写完后若已取消，删掉文件，不留发送记录
+  if (signal?.aborted) { await p.removeFile(out).catch(() => {}); abort(); }
   // 发送记录
   s.commit((d) => {
     d.sends.unshift({ id: crypto.randomUUID(), companyID: c.id, at: new Date().toISOString(), day: s.today, packetID: t.id, packetName: t.name, recipient,
@@ -354,7 +389,7 @@ export async function exportAll(c: Company, s: Store, includeOld: boolean, onPro
   const exLines: string[] = [], naLines: string[] = [];
   for (const item of plan.excluded) {
     // 5.3：按保管范围说明为什么没有附上
-    const why = item.custody === "na" ? "不适用" : item.custody === "agent" ? "中介保管" : item.custody === "outOfScope" ? "不在我的范围" : archiveStateLabel(item.state);
+    const why = item.custody === "na" ? "不适用或不归我保管" : archiveStateLabel(item.state);
     const line = `${nameOf(item)}：${why}${item.note ? `（${item.note}）` : ""}`;
     (item.custody === "na" || item.custody === "outOfScope" || isNotApplicable(item.state) ? naLines : exLines).push(line);
     rows.push(["", nameOf(item), why, "", "", "", item.note]);
@@ -457,7 +492,9 @@ export function startReminderLoop(s: Store): () => void {
     const calendarOwns = systemCalendarOwnsReminders();
     const due = upcomingReminders(s, Date.now() - 36 * 3600 * 1000).filter((r) =>
       r.at <= now && r.at > now - 36 * 3600 * 1000 && !sent.has(r.id) && (!calendarOwns || r.id.startsWith("charter.follow|")));
-    for (const r of due) { await p.notify(r.title, r.body); sent.add(r.id); }
+    // 5.6.0（Figma 规范 24 通知）：同一时刻超过 3 条就合成一条，避免刷屏
+    if (due.length > 3) { await p.notify(`有 ${due.length} 项提醒`, due.slice(0, 2).map((r) => r.title).join("；") + " 等，打开 Charter 查看"); due.forEach((r) => sent.add(r.id)); }
+    else for (const r of due) { await p.notify(r.title, r.body); sent.add(r.id); }
     if (due.length) p.prefSet("sentReminders", JSON.stringify([...sent].slice(-500)));
   };
   void tick();

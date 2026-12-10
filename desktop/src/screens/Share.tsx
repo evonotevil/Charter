@@ -21,7 +21,7 @@ export function ShareCard({ children }: { children?: ReactNode }) {
   return (
     <Card title="多台电脑共用">
       <div className="pref">
-        <span className="col grow" style={{ gap: 2 }}>
+        <span className="col grow u-gap-2px">
           <span className="t-row">多台电脑共用这套档案</span>
           <span className="t-meta muted">{on
             ? `档案在 ${where} 里，其他电脑选同一个文件夹即可共用。Charter 会检查同步状态，并自动载入其他电脑的修改。只影响这台电脑。`
@@ -114,13 +114,13 @@ export function LeaveSharedSheet({ onClose }: { onClose: () => void }) {
       leading={<Button kind="quiet" onClick={onClose}>取消（保持开启）</Button>}
       trailing={<Button kind="primary" disabled={!dest || !!destError || !!destCloud || !info} onClick={() => void start()}>复制并改用</Button>}>
       <div className="col gap12">
-        <div className="card flush" style={{ background: "var(--surface-sunken)" }}>
-          <div className="s4-row"><span className="col grow" style={{ gap: 3 }}><span className="t-row">复制到</span><span className="t-meta muted mono selectable" style={{ overflowWrap: "anywhere" }}>{dest ?? "…"}</span></span>
+        <div className="card flush u-background-surface-sunken">
+          <div className="s4-row"><span className="col grow u-gap-3px"><span className="t-row">复制到</span><span className="t-meta muted mono selectable u-overflow-wrap-anywhere">{dest ?? "…"}</span></span>
             <Button size="small" onClick={() => void pick()}>选择位置…</Button></div>
-          <div className="s4-row"><span className="col grow" style={{ gap: 3 }}><span className="t-row">要复制的内容</span><span className="t-meta muted num">{info ? `${info.files} 个文件 · ${fmtBytes(info.bytes)}${info.cloudOnly ? `；其中 ${info.cloudOnly} 个只在云端，会先下载` : ""}` : "正在统计…"}</span></span></div>
-          <div className="s4-row"><span className="col grow" style={{ gap: 3 }}><span className="t-row">到期提醒</span><span className="t-meta muted">{wasPrimary ? "这台电脑原来负责发提醒。分开后由其他电脑接手同步盘那份的提醒，这台电脑只提醒自己的副本。" : "这台电脑只提醒自己的副本；同步盘那份的提醒照旧由其他电脑发出。"}</span></span></div>
-          <div className="s4-row"><span className="col grow" style={{ gap: 3 }}><span className="t-row">系统日历</span><span className="t-meta muted">{`这台电脑改用新日历“${localCalendarName}”${win ? "（桌面版 Outlook）" : ""}，不与其他电脑的“Charter”日历互相覆盖。`}</span></span></div>
-          <div className="s4-row"><span className="col grow" style={{ gap: 3 }}><span className="t-row">日历订阅</span><span className="t-meta muted">订阅了 Charter.ics 的日历会停止更新。完成后提示条里可以复制新文件的路径，重新订阅一次。</span></span></div>
+          <div className="s4-row"><span className="col grow u-gap-3px"><span className="t-row">要复制的内容</span><span className="t-meta muted num">{info ? `${info.files} 个文件 · ${fmtBytes(info.bytes)}${info.cloudOnly ? `；其中 ${info.cloudOnly} 个只在云端，会先下载` : ""}` : "正在统计…"}</span></span></div>
+          <div className="s4-row"><span className="col grow u-gap-3px"><span className="t-row">到期提醒</span><span className="t-meta muted">{wasPrimary ? "这台电脑原来负责发提醒。分开后由其他电脑接手同步盘那份的提醒，这台电脑只提醒自己的副本。" : "这台电脑只提醒自己的副本；同步盘那份的提醒照旧由其他电脑发出。"}</span></span></div>
+          <div className="s4-row"><span className="col grow u-gap-3px"><span className="t-row">系统日历</span><span className="t-meta muted">{`这台电脑改用新日历“${localCalendarName}”${win ? "（桌面版 Outlook）" : ""}，不与其他电脑的“Charter”日历互相覆盖。`}</span></span></div>
+          <div className="s4-row"><span className="col grow u-gap-3px"><span className="t-row">日历订阅</span><span className="t-meta muted">订阅了 Charter.ics 的日历会停止更新。完成后提示条里可以复制新文件的路径，重新订阅一次。</span></span></div>
         </div>
         {destError ? <Note tone="bad">{destError}</Note> : <Note tone="info">复制前会先保存所有修改。复制完成前不改动任何档案；完成后可以在{finderName()}中打开新位置。</Note>}
       </div>
@@ -178,11 +178,11 @@ export function JoinSharedSheet({ onClose }: { onClose: () => void }) {
           <RadioCard selected={mode === "copy"} onSelect={() => { setMode("copy"); setError(null); }} title="把这台电脑的档案复制到同步盘"
             detail={`复制到 ${where}，之后各台电脑都用这一份。这台电脑上的原文件夹保留，Charter 不再使用。`} />
           <RadioCard selected={mode === "existing"} onSelect={() => { setMode("existing"); setError(null); setDest(null); }} title="改用同步盘里已有的档案"
-            detail="另一台电脑已经在共用时选这个。选择那个 Charter 文件夹；这台电脑的修改不会带过去，本机文件夹保留，可以随时换回。" />
+            detail="另一台电脑已在共用时选这个。本机的修改不会带过去，可以随时换回。" />
         </div>
-        <div className="card flush" style={{ background: "var(--surface-sunken)" }}>
-          <div className="s4-row"><span className="col grow" style={{ gap: 3 }}><span className="t-row">{mode === "copy" ? "复制到" : "共用的文件夹"}</span>
-            <span className="t-meta muted mono selectable" style={{ overflowWrap: "anywhere" }}>{dest ?? "还没有选择"}</span></span>
+        <div className="card flush u-background-surface-sunken">
+          <div className="s4-row"><span className="col grow u-gap-3px"><span className="t-row">{mode === "copy" ? "复制到" : "共用的文件夹"}</span>
+            <span className="t-meta muted mono selectable u-overflow-wrap-anywhere">{dest ?? "还没有选择"}</span></span>
             <Button size="small" onClick={() => void pick()}>选择位置…</Button></div>
         </div>
         {error ? <Note tone="bad">{error}</Note> : <Note tone="info">复制完成前不改动任何档案；取消则保持“仅本机使用”。订阅了 Charter.ics 的日历需要按新路径重新订阅一次。</Note>}

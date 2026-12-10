@@ -15,7 +15,7 @@ export function DeleteCompanySheet({ company, onClose, onDeleted }: { company: C
         onDeleted();
       }}>删除公司</Button></>}>
       <div className="col gap16">
-        <p>删除后会移除这家公司的持股、任职和材料包发送记录。</p>
+        <p>删除后会移除这家公司的持股、任职和文件包导出记录。</p>
         {files.length > 0 && <>
           <div className="col gap8">
             <span className="t-row">文件归属 · {files.length} 份</span>

@@ -8,6 +8,7 @@ interface Bridge {
   onFolderChanged(cb: () => void): () => void;
   onOcrProgress?(cb: (p: { done: number; total: number }) => void): () => void;
   onCopyProgress?(cb: (p: { done: number; total: number }) => void): () => void;
+  onOpenBackup?(cb: () => void): () => void;
   pathForFile(file: File): string;
   platform: string;
 }
@@ -38,6 +39,12 @@ export async function createElectronPlatform(): Promise<Platform> {
     writeBytes: (path, data) => call("write_bytes", path, data),
     calendarSync: (input) => call<CalendarSyncResult>("calendar_sync", input),
     zipFiles: (target, entries) => call<number>("zip_files", target, entries),
+    encryptBackup: (src, dst, password) => call("backup_encrypt", src, dst, password),
+    decryptBackup: (src, dst, password) => call<"ok" | "bad-password" | "damaged" | "not-backup">("backup_decrypt", src, dst, password),
+    secretSet: (key, value) => call("secret_set", key, value),
+    secretGet: (key) => call<string | null>("secret_get", key),
+    isEncryptedBackup: (file) => call<boolean>("backup_is_encrypted", file),
+    watchOpenBackups: (cb) => { const pull = () => void call<string[]>("take_open_backups").then((xs) => xs.forEach(cb)).catch(() => {}); pull(); return b.onOpenBackup?.(pull) ?? (() => {}); },
     stat: (path) => call<FileStat>("stat", path),
     listDir: (path) => call<DirEntry[]>("list_dir", path),
     mkdirs: (path) => call("mkdirs", path),

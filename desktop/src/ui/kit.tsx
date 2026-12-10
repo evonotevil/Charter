@@ -1,5 +1,6 @@
 // 组件库：与 Swift 版 Kit / DesignSystem / Components 一一对应。
 
+import { EmptyArt, type EmptyArtName } from "./EmptyArt";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import * as D from "../domain/day";
@@ -55,9 +56,12 @@ export function Avatar({ name, size = 30, dashed, highlighted }: { name: string;
   );
 }
 
+import { badgeText } from "./badge";
+export { badgeText, setBadgeSource } from "./badge";
+
 export const JurisdictionBadge = ({ code, size = 36, highlighted, tint }: { code: string; size?: number; highlighted?: boolean; tint?: CSSProperties }) => {
   const fontSize = size <= 20 ? 9.5 : size <= 36 ? 12 : 14;
-  return <span className={`jbadge ${highlighted ? "hl" : ""}`} style={{ width: size, height: size, borderRadius: size * 0.3, fontSize, ...(highlighted ? null : tint) }}>{code}</span>;
+  return <span className={`jbadge ${highlighted ? "hl" : ""}`} style={{ width: size, height: size, borderRadius: size * 0.3, fontSize, ...(highlighted ? null : tint) }} title={code}>{badgeText(code)}</span>;
 };
 
 export const ProgressCapsule = ({ value, style }: { value: number; style?: CSSProperties }) =>
@@ -72,7 +76,10 @@ export function Spinner({ size = 20 }: { size?: number }) {
 /** 锚定在触发元素下方（或上方）的浮层；点外面或按 Esc 关闭。 */
 export type PopoverCloseReason = "escape" | "outside";
 
-export function Popover({ anchor, open, onClose, children, placement = "bottom", align = "start", minWidth, style, role = "dialog", ariaLabel }: {
+export function Popover({ anchor, open, onClose, children, placement = "bottom", align = "start", minWidth, style, className, role = "dialog", ariaLabel, focusOnOpen }: {
+  className?: string;
+  /** beta.15：打开时把焦点移进弹层（选中项优先），Tab 在弹层里循环 */
+  focusOnOpen?: boolean;
   anchor: React.RefObject<HTMLElement>; open: boolean; onClose: (reason?: PopoverCloseReason) => void; children: ReactNode; placement?: "bottom" | "top" | "right";
   align?: "start" | "end" | "center"; minWidth?: number; style?: CSSProperties; role?: "dialog" | "presentation"; ariaLabel?: string;
 }) {
@@ -96,7 +103,11 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
     place();
     const r = requestAnimationFrame(place);
     window.addEventListener("resize", place);
-    return () => { cancelAnimationFrame(r); window.removeEventListener("resize", place); };
+    // rc.10（P1-3）：内容变高（例如菜单切到“关联依据”表单）或页面滚动时重新定位，弹层跟着触发它的控件走
+    window.addEventListener("scroll", place, true);
+    const ro = typeof ResizeObserver !== "undefined" && ref.current ? new ResizeObserver(place) : null;
+    if (ro && ref.current) ro.observe(ref.current);
+    return () => { cancelAnimationFrame(r); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); ro?.disconnect(); };
   }, [open, anchor, placement, align]);
   useEffect(() => {
     if (!open) return;
@@ -120,10 +131,25 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
     document.addEventListener("keydown", key, true);
     return () => { document.removeEventListener("mousedown", down, true); document.removeEventListener("keydown", key, true); };
   }, [open, onClose, anchor]);
+  useEffect(() => {
+    if (!open || !focusOnOpen) return;
+    const el = ref.current;
+    const items = () => [...(el?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? [])];
+    const t = requestAnimationFrame(() => (el?.querySelector<HTMLElement>('[aria-selected="true"], [aria-pressed="true"], .on') ?? items()[0])?.focus({ preventScroll: true }));
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const f = items(); if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    el?.addEventListener("keydown", trap);
+    return () => { cancelAnimationFrame(t); el?.removeEventListener("keydown", trap); };
+  }, [open, focusOnOpen]);
   useExitGhost(ref, open);
   if (!open) return null;
   return createPortal(
-    <div ref={ref} className="popover" data-side={pos?.side} style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, minWidth, ...style }} role={role} aria-label={ariaLabel}>{children}</div>,
+    <div ref={ref} className={`popover ${className ?? ""}`} data-side={pos?.side} style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, minWidth, ...style }} role={role} aria-label={ariaLabel}>{children}</div>,
     document.body,
   );
 }
@@ -176,7 +202,7 @@ export function MenuList({ entries, close, select, autoFocus = false, id, ariaLa
     }
   };
   return (
-    <div ref={ref} id={id} className="col" role="menu" aria-label={ariaLabel} style={{ gap: 1 }} onKeyDown={(event) => {
+    <div ref={ref} id={id} className="col u-gap-1px" role="menu" aria-label={ariaLabel} onKeyDown={(event) => {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); move(event.target as HTMLElement, event.key === "ArrowDown" ? 1 : -1); }
       else if (event.key === "Home" || event.key === "End") { event.preventDefault(); const available = items(); available[event.key === "Home" ? 0 : available.length - 1]?.focus({ preventScroll: true }); }
       else if (event.key === "Tab" && onTab) onTab();
@@ -218,7 +244,7 @@ export function ActionMenu({ title, icon, kind = "secondary", size = "regular", 
         aria-label={menuLabel} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} title={ariaLabel}>
         {icon && <Icon name={icon} size={size === "small" ? 13 : 15} />}
         {title}
-        {title && showsChevron && <Icon name={placement === "top" ? "chevron.up" : "chevron.down"} size={10} style={{ opacity: .6 }} />}
+        {title && showsChevron && <Icon className="u-opacity-0_6" name={placement === "top" ? "chevron.up" : "chevron.down"} size={10} />}
       </button>
       <Popover anchor={ref} open={open} onClose={(reason) => close(reason === "escape")} placement={placement} align={align} role="presentation">
         <MenuList id={menuId} ariaLabel={menuLabel} entries={entries} close={close} select={select} autoFocus onTab={leave} />
@@ -234,7 +260,7 @@ export function useContextMenu() {
   const open = (e: React.MouseEvent, entries: MenuEntry[]) => { e.preventDefault(); setState({ x: e.clientX, y: e.clientY, entries }); };
   const node = state ? (
     <>
-      {createPortal(<div ref={anchor} style={{ position: "fixed", left: state.x, top: state.y, width: 1, height: 1 }} />, document.body)}
+      {createPortal(<div className="u-position-fixed u-width-1px u-height-1px" ref={anchor} style={{ left: state.x, top: state.y }} />, document.body)}
       <Popover anchor={anchor} open onClose={() => setState(null)} role="presentation"><MenuList ariaLabel="快捷菜单" entries={state.entries} close={() => setState(null)} /></Popover>
     </>
   ) : null;
@@ -307,14 +333,14 @@ export function SelectField<V>({ options, optionsWhenOpen, value, onChange, plac
                     <button key={k(v)} data-i={i} role="option" aria-selected={on} className={`sel-opt ${i === hi ? "hi" : ""} ${on ? "on" : ""}`}
                       onMouseMove={() => setHi(i)} onClick={() => pick(v)}>
                       {info?.lead && <span className="sel-lead">{info.lead}</span>}
-                      <span className="col grow" style={{ minWidth: 0 }}><span className="ellipsis">{mark(l)}</span>{info?.sub && <span className="t-meta muted ellipsis">{info.sub}</span>}</span>
+                      <span className="col grow u-min-width-0"><span className="ellipsis">{mark(l)}</span>{info?.sub && <span className="t-meta muted ellipsis">{info.sub}</span>}</span>
                       {on && <Icon name="checkmark" size={13} />}
                     </button>
                   );
                 })}
               </div>
             ))}
-            {!flat.length && <span className="t-meta muted" style={{ padding: "10px 12px" }}>没有匹配“{q.trim()}”的选项</span>}
+            {!flat.length && <span className="t-meta muted u-padding-10px-12px">没有匹配“{q.trim()}”的选项</span>}
           </div>
         </div>
       </Popover>
@@ -324,7 +350,9 @@ export function SelectField<V>({ options, optionsWhenOpen, value, onChange, plac
 
 // MARK: - 日期
 
-export function DateField({ value, onChange, placeholder = "选择日期", relativeTo, relativeLabel = "签发后", allowsClear = true, minWidth = 180, ariaLabel, inline = false, inputRef }: {
+export function DateField({ value, onChange, placeholder = "选择日期", relativeTo, relativeLabel = "签发后", allowsClear = true, minWidth = 180, ariaLabel, inline = false, inputRef, onValidity }: {
+  /** beta.14：输入框里的文字是否能被接受（空且允许清空，或是合法日期）。每次输入都会报告，提交按钮据此拦截。 */
+  onValidity?: (ok: boolean) => void;
   value?: Day; onChange: (d?: Day) => void; placeholder?: string; relativeTo?: Day; relativeLabel?: string; allowsClear?: boolean; minWidth?: number; ariaLabel?: string; inline?: boolean;
   inputRef?: React.RefObject<HTMLInputElement>;
 }) {
@@ -333,8 +361,11 @@ export function DateField({ value, onChange, placeholder = "选择日期", relat
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const errorId = useId();
   useEffect(() => { setText(value ?? ""); setInvalid(false); }, [value]);
+  const textOK = (t: string) => t.trim() ? !!D.parseDay(t) : (allowsClear || !!value);
+  useEffect(() => { onValidity?.(textOK(text)); }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
   const accept = (day: Day | undefined) => {
     setText(day ?? "");
     setInvalid(false);
@@ -352,10 +383,10 @@ export function DateField({ value, onChange, placeholder = "选择日期", relat
   };
   const why = invalid ? (text.trim() ? D.dayError(text) : "请填写日期。") : "";
   // 5.4.1：外观与 .field 一致（高度、圆角、2px 边框、悬停、绿色聚焦环、错误红框）
-  return (<span style={{ position: "relative", display: "inline-flex", flexDirection: "column", alignItems: "flex-end" }}>
+  return (<span className="u-position-relative u-display-inline-flex u-flex-direction-column u-align-items-flex-start">
     <div ref={ref} className={`row gap6 date-field ${inline ? "inline-date" : ""} ${focused || open ? "focus" : ""} ${invalid ? "invalid" : ""}`} title={why || undefined} aria-invalid={invalid || undefined}
       style={{ minWidth }}>
-      <button onClick={() => setOpen((o) => !o)} title="打开日历" aria-label={ariaLabel ? `打开${ariaLabel}日历` : "打开日历"} aria-haspopup="dialog" aria-expanded={open} className="muted row" style={{ width: 22, height: 22, justifyContent: "center" }}><Icon name="calendar" size={14} /></button>
+      <button ref={trigger} onClick={() => setOpen((o) => !o)} title="打开日历" aria-label={ariaLabel ? `打开${ariaLabel}日历` : "打开日历"} aria-haspopup="dialog" aria-expanded={open} className="muted row u-width-22px u-height-22px u-justify-content-center"><Icon name="calendar" size={14} /></button>
       <input ref={inputRef} value={text} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={why ? errorId : undefined} placeholder={placeholder} onChange={(e) => setText(e.target.value)} onFocus={() => setFocused(true)}
         onBlur={() => { setFocused(false); commit(); }} onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
@@ -365,13 +396,13 @@ export function DateField({ value, onChange, placeholder = "选择日期", relat
             accept(value);
           }
         }}
-        className="num" style={{ border: 0, outline: "none", background: "transparent", font: "inherit", color: "var(--ink)", width: 0, minWidth: 0, flex: 1 }} />
-      {!inline && allowsClear && value && <button title="清除日期" className="muted" onClick={() => accept(undefined)} style={{ opacity: .7 }}><Icon name="xmark.circle.fill" size={14} /></button>}
-      <Popover anchor={ref} open={open} onClose={() => setOpen(false)}>
-        <CalendarPanel value={value} onPick={(d) => { accept(d); setOpen(false); }} relativeTo={relativeTo} relativeLabel={relativeLabel} allowsClear={allowsClear} />
+        className="num date-field-input" />
+      {!inline && allowsClear && value && <button title="清除日期" className="muted u-opacity-0_7" onClick={() => accept(undefined)}><Icon name="xmark.circle.fill" size={14} /></button>}
+      <Popover anchor={ref} open={open} focusOnOpen ariaLabel={ariaLabel ? `${ariaLabel}日历` : "日历"} onClose={(why) => { setOpen(false); if (why === "escape") requestAnimationFrame(() => trigger.current?.focus()); }}>
+        <CalendarPanel value={value} onPick={(d) => { accept(d); setOpen(false); requestAnimationFrame(() => trigger.current?.focus()); }} relativeTo={relativeTo} relativeLabel={relativeLabel} allowsClear={allowsClear} />
       </Popover>
     </div>
-    {why && <span id={errorId} role="alert" className="t-meta red-text" style={{ marginTop: 4, whiteSpace: "nowrap" }}>{why}</span>}
+    {why && <span id={errorId} role="alert" className="t-meta red-text u-margin-top-4px u-white-space-nowrap">{why}</span>}
     </span>
   );
 }
@@ -396,58 +427,53 @@ export function CalendarPanel({ value, onPick, relativeTo, relativeLabel = "签�
   const count = Math.ceil((lead + D.daysIn(D.year(shown), D.month(shown))) / 7) * 7;
   const cells = Array.from({ length: count }, (_, i) => D.addDays(start, i));
   const pick = (label: string, on: boolean, current: boolean, action: () => void, key: string | number) => (
-    <button key={key} onClick={action} className="num" style={{ height: 40, borderRadius: "var(--r-input)", fontSize: 13, fontWeight: on ? 600 : 500,
-      background: on ? "var(--selection)" : "var(--band)", color: on ? "var(--on-selection)" : "var(--ink)", boxShadow: current && !on ? "inset 0 0 0 2px var(--lime)" : undefined }}>{label}</button>
+    <button key={key} onClick={action} className={`cal-cell wide num ${on ? "on" : ""} ${current ? "today" : ""}`}>{label}</button>
   );
+  const toggleMode = () => {
+    if (mode === "days") { setMode("years"); setYearPage(D.year(shown) - (D.year(shown) % 12)); } else if (mode === "months") setMode("years"); else setMode("days");
+  };
+  const showFooter = !!relativeTo || (allowsClear && !!value);
   return (
-    <div className="col gap10" style={{ width: 288, padding: 8 }}>
-      <div className="row gap4">
-        <Button kind="quiet" size="small" onClick={() => {
-          if (mode === "days") { setMode("years"); setYearPage(D.year(shown) - (D.year(shown) % 12)); } else if (mode === "months") setMode("years"); else setMode("days");
-        }}>{title}<Icon name={mode === "days" ? "chevron.down" : "chevron.up"} size={10} className="muted" /></Button>
+    <div className="cal">
+      <div className="cal-head">
+        <button className="cal-title" onClick={toggleMode} aria-label={mode === "days" ? "选择年份和月份" : "返回日历"}>{title}<Icon name={mode === "days" ? "chevron.down" : "chevron.up"} size={11} /></button>
         <span className="spacer" />
-        <Button kind="quiet" size="small" icon="chevron.left" onClick={() => page(-1)} title={mode === "years" ? "前 12 年" : mode === "months" ? "上一年" : "上个月"} />
-        <Button kind="quiet" size="small" icon="chevron.right" onClick={() => page(1)} title={mode === "years" ? "后 12 年" : mode === "months" ? "下一年" : "下个月"} />
+        <button className="cal-today" onClick={() => onPick(D.today())}>今天</button>
+        <button className="cal-nav" onClick={() => page(-1)} aria-label={mode === "years" ? "前 12 年" : mode === "months" ? "上一年" : "上个月"}><Icon name="chevron.left" size={13} /></button>
+        <button className="cal-nav" onClick={() => page(1)} aria-label={mode === "years" ? "后 12 年" : mode === "months" ? "下一年" : "下个月"}><Icon name="chevron.right" size={13} /></button>
       </div>
       {mode === "days" && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 38px)", gap: 2, justifyContent: "center" }}>
-          {["一", "二", "三", "四", "五", "六", "日"].map((w) => <div key={w} className="t-micro muted" style={{ textAlign: "center", height: 22, lineHeight: "22px" }}>{w}</div>)}
+        <div className="cal-grid">
+          {["一", "二", "三", "四", "五", "六", "日"].map((w) => <div key={w} className="cal-wd">{w}</div>)}
           {cells.map((d) => {
             const inMonth = D.month(d) === D.month(shown), selected = d === value, isToday = d === today;
-            return (
-              <button key={d} onClick={() => onPick(d)} aria-label={D.long(d)} className="num"
-                style={{ width: 30, height: 30, margin: "0 auto", borderRadius: "50%", fontSize: 12.5, fontWeight: selected ? 600 : 400,
-                  background: selected ? "var(--selection)" : "transparent", color: selected ? "var(--on-selection)" : inMonth ? "var(--ink)" : "color-mix(in srgb, var(--muted) 50%, transparent)",
-                  boxShadow: isToday && !selected ? "inset 0 0 0 2px var(--lime)" : undefined }}>{D.dayOf(d)}</button>
-            );
+            return <button key={d} onClick={() => onPick(d)} aria-label={D.long(d)} aria-pressed={selected} className={`cal-cell num ${selected ? "on" : ""} ${isToday ? "today" : ""} ${inMonth ? "" : "out"}`}>{D.dayOf(d)}</button>;
           })}
         </div>
       )}
       {mode === "months" && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, padding: "4px 0" }}>
-          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => pick(`${m} 月`, !!value && D.year(value) === D.year(shown) && D.month(value) === m,
+        <div className="cal-grid3">
+          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => pick(`${m}月`, !!value && D.year(value) === D.year(shown) && D.month(value) === m,
             D.year(today) === D.year(shown) && D.month(today) === m, () => { setShown(D.makeDay(D.year(shown), m, 1)); setMode("days"); }, m))}
         </div>
       )}
       {mode === "years" && (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, padding: "4px 0" }}>
+        <div className="cal-grid3">
           {Array.from({ length: 12 }, (_, i) => yearPage + i).map((y) => pick(String(y), !!value && D.year(value) === y, D.year(today) === y,
             () => { setShown(D.makeDay(y, D.month(shown), 1)); setMode("months"); }, y))}
         </div>
       )}
-      <div className="hairline" />
-      {relativeTo && (
-        <div className="row gap6">
-          <span className="t-meta muted">{relativeLabel}</span>
-          {([[3, "3 个月"], [6, "6 个月"], [12, "1 年"]] as const).map(([m, l]) =>
-            <Button key={m} size="small" onClick={() => onPick(D.addMonths(relativeTo, m))} title={`${relativeLabel} ${l}：${D.addMonths(relativeTo, m)}`}>{l}</Button>)}
+      {showFooter && (
+        <div className="cal-foot">
+          {relativeTo && <>
+            <span className="t-meta muted">{relativeLabel}</span>
+            {([[3, "3 个月"], [6, "6 个月"], [12, "1 年"]] as const).map(([m, l]) =>
+              <button key={m} className="cal-chip" onClick={() => onPick(D.addMonths(relativeTo, m))} title={`${relativeLabel} ${l}：${D.addMonths(relativeTo, m)}`}>{l}</button>)}
+          </>}
+          <span className="spacer" />
+          {allowsClear && value && <button className="cal-today" onClick={() => onPick(undefined)}>清除</button>}
         </div>
       )}
-      <div className="row gap6">
-        <Button size="small" onClick={() => onPick(D.today())}>今天</Button>
-        <span className="spacer" />
-        {allowsClear && value && <Button kind="quiet" size="small" onClick={() => onPick(undefined)}>清除</Button>}
-      </div>
     </div>
   );
 }
@@ -459,7 +485,7 @@ export const ChoiceMark = ({ on, square }: { on: boolean; square?: boolean }) =>
 
 export function Checkbox({ checked, onChange, children, disabled, title, ariaLabel }: { checked: boolean; onChange: (v: boolean) => void; children?: ReactNode; disabled?: boolean; title?: string; ariaLabel?: string }) {
   return (
-    <button className="row gap8" onClick={(e) => { e.stopPropagation(); onChange(!checked); }} disabled={disabled} role="checkbox" aria-checked={checked} aria-label={ariaLabel} title={title} style={{ textAlign: "left" }}>
+    <button className="row gap8 u-text-align-left" onClick={(e) => { e.stopPropagation(); onChange(!checked); }} disabled={disabled} role="checkbox" aria-checked={checked} aria-label={ariaLabel} title={title}>
       <ChoiceMark on={checked} square />{children && <span>{children}</span>}
     </button>
   );
@@ -468,7 +494,7 @@ export function Checkbox({ checked, onChange, children, disabled, title, ariaLab
 export function Switch({ checked, onChange, children, disabled, ariaLabel }: { checked: boolean; onChange: (v: boolean) => void; children?: ReactNode; disabled?: boolean; ariaLabel?: string }) {
   return (
     <button className="row gap10" onClick={() => onChange(!checked)} disabled={disabled} role="switch" aria-checked={checked} aria-label={ariaLabel}>
-      {children && <span className="grow" style={{ textAlign: "left" }}>{children}</span>}
+      {children && <span className="grow u-text-align-left">{children}</span>}
       <span className={`switch ${checked ? "on" : ""}`} />
     </button>
   );
@@ -486,11 +512,76 @@ export function RadioGroup<V>({ options, value, onChange, horizontal }: { option
   );
 }
 
-export function Segmented<V extends string | number | boolean>({ options, value, onChange, ariaLabel, className }: { options: [V, ReactNode][]; value: V; onChange: (v: V) => void; ariaLabel?: string; className?: string }) {
+/** beta.18 StickyHeader · List：列表页的筛选栏滚动后浮起成卡片（与公司页吸顶同一套样式）。
+ *  beta.20：headFor 指向页面里的表格（CSS 选择器），吸顶时把它的表头按实际列宽并入卡片底部一起吸顶。 */
+export function StickyBar({ children, label, headFor }: { children: ReactNode; label?: string; headFor?: string }) {
+  const sentinel = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const [stuck, setStuck] = useState(false);
+  const [head, setHead] = useState<{ left: number; cols: { w: number; text: string; align: string }[] } | null>(null);
+  useEffect(() => {
+    const el = sentinel.current; if (!el) return;
+    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting), { threshold: 0 });
+    io.observe(el); return () => io.disconnect();
+  }, []);
+  // beta.25：吸顶期间锁住内容区的最小高度。切换筛选、结果变少时页面不会缩短，
+  // 滚动位置不跳，吸顶条和表头留在原处；用户往上滚回原位后才解除。
+  useEffect(() => {
+    const host = bar.current?.parentElement; if (!host) return;
+    if (stuck) host.style.minHeight = `${host.offsetHeight}px`; else host.style.minHeight = "";
+  }, [stuck]);
+  useEffect(() => {
+    if (!stuck || !headFor) { setHead(null); return; }
+    const measure = () => {
+      const b = bar.current; const page = b?.closest(".page") ?? document;
+      const table = page.querySelector(headFor); const ths = table ? [...table.querySelectorAll<HTMLTableCellElement>("thead th")] : [];
+      if (!b || !ths.length) { setHead(null); return; }
+      const br = b.getBoundingClientRect(); const first = ths[0].getBoundingClientRect();
+      setHead({ left: first.left - br.left, cols: ths.map((th) => ({ w: th.getBoundingClientRect().width, text: th.innerText.trim(), align: getComputedStyle(th).textAlign })) });
+    };
+    measure();
+    const ro = new ResizeObserver(measure); if (bar.current) ro.observe(bar.current);
+    window.addEventListener("resize", measure);
+    return () => { ro.disconnect(); window.removeEventListener("resize", measure); };
+  }, [stuck, headFor]);
+  return <><div ref={sentinel} className="stick-sentinel" aria-hidden="true" /><div ref={bar} className={`sticky-bar ${stuck ? "is-stuck" : ""}`} role="region" aria-label={label}>
+    {children}
+    {head && <div className="sticky-thead" aria-hidden="true" style={{ gridTemplateColumns: head.cols.map((c) => `${c.w}px`).join(" "), paddingLeft: Math.max(0, head.left - 2) }}>
+      {head.cols.map((c, i) => <span key={i} style={{ textAlign: c.align as CSSProperties["textAlign"] }}>{c.text}</span>)}</div>}
+  </div></>;
+}
+
+/** beta.18 BigToggle：会改变整个窗口行为的模式切换（Figma“BigToggle”）。选中实心绿 + 厚底边；方向键切换。 */
+export function BigToggle<V extends string>({ options, value, onChange, ariaLabel }: { options: [V, string][]; value: V; onChange: (v: V) => void; ariaLabel: string }) {
+  return <div className="big-toggle" role="radiogroup" aria-label={ariaLabel} onKeyDown={(e) => {
+    const i = options.findIndex(([v]) => v === value);
+    const n = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : null; if (n === null) return;
+    e.preventDefault(); const k = (n + options.length) % options.length; onChange(options[k][0]);
+    const b = (e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button"); requestAnimationFrame(() => b[k]?.focus());
+  }}>{options.map(([v, l]) => <button key={v} type="button" role="radio" aria-checked={v === value} tabIndex={v === value ? 0 : -1} className={v === value ? "on" : ""} onClick={() => onChange(v)}>{l}</button>)}</div>;
+}
+
+/** beta.16：分段控件当作标签页时，内容面板用这个拿到 role/id/aria-labelledby，和选中标签互相关联。 */
+export const tabPanelProps = <V,>(panelID: string, options: [V, unknown][], value: V) =>
+  ({ role: "tabpanel" as const, id: `${panelID}-panel`, "aria-labelledby": `${panelID}-tab-${Math.max(0, options.findIndex(([v]) => v === value))}`, tabIndex: 0 });
+
+export function Segmented<V extends string | number | boolean>({ options, value, onChange, ariaLabel, className, radio, panelID }: { options: [V, ReactNode][]; value: V; onChange: (v: V) => void; ariaLabel?: string; className?: string; radio?: boolean; panelID?: string }) {
   return (
-    <div className={`seg slide-host ${className ?? ""}`} role="tablist" aria-label={ariaLabel}>
+    <div className={`seg slide-host ${className ?? ""}`} role={radio ? "radiogroup" : "tablist"} aria-label={ariaLabel}
+      onKeyDown={(e) => {
+        // beta.15：方向键在选项间移动并切换（标签页 / 单选组的标准行为），Home/End 到两端
+        const i = options.findIndex(([v]) => v === value);
+        const n = e.key === "ArrowRight" || e.key === "ArrowDown" ? i + 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? options.length - 1 : null;
+        if (n === null) return;
+        e.preventDefault();
+        const k = (n + options.length) % options.length;
+        onChange(options[k][0]);
+        const btns = (e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(":scope > button");
+        requestAnimationFrame(() => btns[k]?.focus());
+      }}>
       <SlideBg />
-      {options.map(([v, l]) => <button key={String(v)} className={v === value ? "on" : ""} onClick={() => onChange(v)} role="tab" aria-selected={v === value}>{l}</button>)}
+      {options.map(([v, l], i) => <button key={String(v)} type="button" className={v === value ? "on" : ""} onClick={() => onChange(v)} role={radio ? "radio" : "tab"}
+        aria-selected={radio ? undefined : v === value} aria-checked={radio ? v === value : undefined} id={panelID ? `${panelID}-tab-${i}` : undefined} aria-controls={panelID && v === value ? `${panelID}-panel` : undefined} tabIndex={v === value ? 0 : -1}>{l}</button>)}
     </div>
   );
 }
@@ -522,12 +613,12 @@ export function FieldRow({ label, hint, error, children }: { label: string; hint
   );
 }
 
-export function TextField({ value, onChange, placeholder, invalid, autoFocus, onEnter, style, multiline, rows, mono, width, ariaLabel }: {
-  value: string; onChange: (s: string) => void; placeholder?: string; invalid?: boolean; autoFocus?: boolean; onEnter?: () => void; style?: CSSProperties;
+export function TextField({ value, onChange, placeholder, invalid, autoFocus, onEnter, style, className, multiline, rows, mono, width, ariaLabel }: {
+  value: string; onChange: (s: string) => void; placeholder?: string; invalid?: boolean; autoFocus?: boolean; onEnter?: () => void; style?: CSSProperties; className?: string;
   multiline?: boolean; rows?: number; mono?: boolean; width?: number; ariaLabel?: string;
 }) {
-  if (multiline) return <textarea className={`field ${invalid ? "invalid" : ""}`} value={value} placeholder={placeholder} rows={rows ?? 3} aria-label={ariaLabel} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} style={{ width, ...style }} />;
-  return <input className={`field ${invalid ? "invalid" : ""} ${mono ? "mono" : ""}`} aria-label={ariaLabel} value={value} placeholder={placeholder} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}
+  if (multiline) return <textarea className={`field ${invalid ? "invalid" : ""} ${className ?? ""}`} value={value} placeholder={placeholder} rows={rows ?? 3} aria-label={ariaLabel} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} style={{ width, ...style }} />;
+  return <input className={`field ${invalid ? "invalid" : ""} ${mono ? "mono" : ""} ${className ?? ""}`} aria-label={ariaLabel} value={value} placeholder={placeholder} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)}
     onKeyDown={(e) => { if (e.key === "Enter" && onEnter) { e.preventDefault(); onEnter(); } }} style={{ width, ...style }} />;
 }
 
@@ -585,20 +676,34 @@ export function useFocusReturn(ref: React.RefObject<HTMLElement>) {
     const focusables = () => [...(el?.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])') ?? [])]
       .filter((x) => x.offsetParent !== null);
     const t = requestAnimationFrame(() => { if (el && !el.contains(document.activeElement)) focusables()[0]?.focus({ preventScroll: true }); });
+    // beta.30：焦点锁定改为在 window 捕获阶段判断，并且只由最上层弹窗处理；焦点已跑到弹窗外也能拉回
+    const topmost = () => { const o = [...document.querySelectorAll(".overlay:not(.ghost-out)")]; return o[o.length - 1] === el; };
     const trap = (e: KeyboardEvent) => {
-      if (e.key !== "Tab" || !el) return;
+      if (e.key !== "Tab" || !el || !topmost()) return;
+      // beta.15：子弹层（挂在 body 上）打开时，Tab 交给弹层
+      if ([...document.querySelectorAll(".popover:not(.ghost-out)")].some((p) => !el.contains(p))) return;
       const f = focusables(); if (!f.length) return;
-      const first = f[0], last = f[f.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      const i = f.indexOf(document.activeElement as HTMLElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && (i === -1 || i === f.length - 1)) { e.preventDefault(); f[0].focus(); }
     };
-    el?.addEventListener("keydown", trap);
+    const pull = (e: FocusEvent) => {
+      if (!el || !topmost() || el.contains(e.target as Node)) return;
+      if ((e.target as HTMLElement)?.closest?.(".popover, .toast, .tooltip")) return;
+      focusables()[0]?.focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", trap, true);
+    document.addEventListener("focusin", pull);
     return () => {
       cancelAnimationFrame(t);
-      el?.removeEventListener("keydown", trap);
+      window.removeEventListener("keydown", trap, true);
+      document.removeEventListener("focusin", pull);
       // 等离场完成、DOM 卸载后再还焦点；入口已不在页面上就不还
       setTimeout(() => {
         if (!opener || !opener.isConnected || opener === document.body) return;
+        // beta.14：已经换成另一个弹窗了，焦点留在新弹窗里，不还给旧入口
+        const live = [...document.querySelectorAll<HTMLElement>(".overlay:not(.ghost-out)")].filter((o) => o !== el);
+        if (live.length && !live.some((o) => o.contains(opener))) return;
         const a = document.activeElement as HTMLElement | null;
         // 用户已经在别处打字就不抢焦点；其他情况（body、应用根、已卸载的弹窗元素）都还给入口
         const typing = a && a !== document.body && a.isConnected && !el?.contains(a) && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
@@ -608,7 +713,10 @@ export function useFocusReturn(ref: React.RefObject<HTMLElement>) {
   }, []);
 }
 
-export function Modal({ onClose, children, dismissOnEscape = true, ariaLabelledBy, ariaLabel }: { onClose: () => void; children: ReactNode; dismissOnEscape?: boolean; ariaLabelledBy?: string; ariaLabel?: string }) {
+const ModalClose = createContext<(() => void) | null>(null);
+export function Modal({ onClose, children, dismissOnEscape = true, dismissOnBackdrop = false, ariaLabelledBy, ariaLabel }: { onClose: () => void; children: ReactNode; dismissOnEscape?: boolean;
+  /** rc.6（规范 2）：只看不填的窗口（搜索、关于、说明）点背景关闭；有输入内容的窗口保持点背景不关，避免误点丢失 */ dismissOnBackdrop?: boolean; ariaLabelledBy?: string; ariaLabel?: string }) {
+  const downOnBackdrop = useRef(false);
   const depth = useContext(SheetDepth);
   const titleID = useId();
   const overlay = useRef<HTMLDivElement>(null);
@@ -623,6 +731,8 @@ export function Modal({ onClose, children, dismissOnEscape = true, ariaLabelledB
       el.removeAttribute("aria-labelledby");
     }
   }, [children, titleID, ariaLabelledBy, ariaLabel]);
+  // beta.14：新弹窗打开时，上一个的离场残影立即移除，不和新弹窗叠在一起
+  useLayoutEffect(() => { document.querySelectorAll("body > .overlay.ghost-out").forEach((g) => g.remove()); }, []);
   useExitGhost(overlay, true);
   useFocusReturn(overlay);
   useEffect(() => {
@@ -638,31 +748,45 @@ export function Modal({ onClose, children, dismissOnEscape = true, ariaLabelledB
     return () => window.removeEventListener("keydown", k);
   }, [onClose, dismissOnEscape]);
   return createPortal(
-    <SheetDepth.Provider value={depth + 1}>
-      <div ref={overlay} className="overlay" role="dialog" aria-modal="true" aria-labelledby={ariaLabelledBy} aria-label={ariaLabel} style={{ zIndex: 900 + depth * 10 }}
+    <SheetDepth.Provider value={depth + 1}><ModalClose.Provider value={onClose}>
+      <div ref={overlay} className="overlay" role="dialog" aria-modal="true" aria-labelledby={ariaLabelledBy} aria-label={ariaLabel} style={{ zIndex: `calc(var(--z-overlay) + ${depth * 10})` }}
         // 弹窗经 portal 渲染，React 事件仍会沿组件树冒泡到触发它的行；在这里截住点击类事件。键盘事件不截，Esc 等快捷键挂在 window 上。
-        onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()} onMouseDown={(e) => { if (e.target === e.currentTarget) { /* 与 Mac 一致：点背景不关闭 */ } }}>{children}</div>
-    </SheetDepth.Provider>,
+        onClick={(e) => { e.stopPropagation(); if (dismissOnBackdrop && downOnBackdrop.current && e.target === e.currentTarget) onClose(); downOnBackdrop.current = false; }} onDoubleClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}
+        onMouseDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }}>{children}</div>
+    </ModalClose.Provider></SheetDepth.Provider>,
     document.body,
   );
 }
 
-export function SheetScaffold({ title, subtitle, width = 560, height, children, leading, trailing, onSubmit, onKeyDown, headerTrailing, fixedHeight, onCloseButton, className }: {
-  title: string; subtitle?: ReactNode; width?: number; height?: number; children: ReactNode; leading?: ReactNode; trailing?: ReactNode; onSubmit?: () => void; className?: string;
+// beta.30：窗口宽度三档（规范 15）——确认 480、录入 640、流程 1040；文件包 1120、导入 1240 等更宽的保持原样
+export const sheetTier = (w: number) => (w <= 520 ? 480 : w <= 760 ? 640 : w <= 1040 ? 1040 : w);
+export function SheetScaffold({ title, subtitle, width = 560, height, children, leading, trailing, onSubmit, onKeyDown, headerTrailing, headerCenter, context, fixedHeight, onCloseButton, className }: {
+  title: string; subtitle?: ReactNode;
+  /** beta.18 SheetHeader：标题旁的公司胶囊（徽章 + 名称）。 */ context?: ReactNode;
+  /** beta.18 SheetHeader：标题条中间区（大号切换或步骤条）。 */ headerCenter?: ReactNode; width?: number; height?: number; children: ReactNode; leading?: ReactNode; trailing?: ReactNode; onSubmit?: () => void; className?: string;
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   /** 标题栏右侧（例如步骤条）。 */ headerTrailing?: ReactNode; /** 固定高度：分步流程切换时窗口不跳动。 */ fixedHeight?: boolean;
   /** 右上角 ✕ 关闭按钮。 */ onCloseButton?: () => void;
 }) {
+  // beta.10：给了高度的窗口一律固定高度——切换选项时窗口不跳，内容多就在里面滚动。
+  // beta.22：height 只作为上限，内容少时窗口随内容收起；需要固定高度（多步向导）时显式传 fixedHeight。
+  if (fixedHeight === undefined) fixedHeight = false;
   const h = `min(${height ?? 720}px, calc(100vh - 48px))`;
+  // 窗口宽度三档见 sheetTier。
+  width = sheetTier(width);
+  // 5.6：所有弹窗右上角统一有 ✕（没有单独指定时用所在 Modal 的关闭）。
+  const modalClose = useContext(ModalClose);
+  onCloseButton = onCloseButton ?? modalClose ?? undefined;
   return (
-    <div className={`sheet ${className ?? ""}`.trimEnd()} style={{ width, maxHeight: h, height: fixedHeight ? h : undefined }}
+    <div className={`sheet ${className ?? ""}`.trimEnd()} style={{ width: `min(${width}px, calc(100vw - 48px))`, maxHeight: h, height: fixedHeight ? h : undefined }}
       onKeyDown={(e) => {
         onKeyDown?.(e);
         if (!e.defaultPrevented && e.key === "Enter" && (e.metaKey || e.ctrlKey) && onSubmit) { e.preventDefault(); onSubmit(); }
       }}>
-      <div className="sheet-head" style={headerTrailing || onCloseButton ? { display: "flex", flexDirection: "row", alignItems: "center", gap: 24, textAlign: "left" } : undefined}>
-        <div style={{ flex: 1, minWidth: 0 }}><div className="t-sheet" title={title}>{title}</div>
+      <div className={`sheet-head ${headerCenter ? "has-center" : ""}`} style={headerTrailing || onCloseButton || headerCenter ? { display: "flex", flexDirection: "row", alignItems: "center", gap: 16, textAlign: "left" } : undefined}>
+        <div className="sheet-head-title"><span className="row gap10 u-min-width-0 u-flex-wrap-wrap"><span className="t-sheet" title={title}>{title}</span>{context && <span className="sheet-context">{context}</span>}</span>
         {subtitle && <div className="muted">{subtitle}</div>}</div>
+        {headerCenter && <div className="sheet-head-center">{headerCenter}</div>}
         {headerTrailing}
         {onCloseButton && <button className="icon-btn sunken" aria-label="关闭" data-tip="关闭（Esc）" onClick={onCloseButton}><Icon name="xmark" size={16} /></button>}
       </div>
@@ -678,10 +802,9 @@ export function ConfirmSheet({ title, message, details = [], confirmTitle, cance
 }) {
   return (
     <Modal onClose={onClose}>
-      <div className="sheet" style={{ width: 460, padding: 28, gap: 16 }}>
+      <div className="sheet u-width-460px u-padding-28px u-gap-16px">
         <div className="row start gap12">
-          <span className="row" style={{ width: 38, height: 38, borderRadius: "50%", justifyContent: "center", flex: "none",
-            background: destructive ? "var(--red-soft)" : warn ? "var(--amber-soft)" : "var(--band)", color: destructive ? "var(--red-text)" : warn ? "var(--amber-text)" : "var(--ink)" }}>
+          <span className="row u-width-38px u-height-38px u-border-radius-50pct u-justify-content-center u-flex-none" style={{ background: destructive ? "var(--red-soft)" : warn ? "var(--amber-soft)" : "var(--band)", color: destructive ? "var(--red-text)" : warn ? "var(--amber-text)" : "var(--ink)" }}>
             <Icon name={destructive || warn ? "exclamationmark.triangle.fill" : "questionmark.circle"} size={17} />
           </span>
           <div className="col gap6">
@@ -690,8 +813,8 @@ export function ConfirmSheet({ title, message, details = [], confirmTitle, cance
           </div>
         </div>
         {details.length > 0 && (
-          <div className="col gap6" style={{ padding: 16, background: "var(--band)", borderRadius: "var(--r-control)" }}>
-            {details.map((d, i) => <div key={i} className="row baseline gap8"><span style={{ width: 4, height: 4, borderRadius: 2, background: "var(--muted)", flex: "none", transform: "translateY(-2px)" }} /><span>{d}</span></div>)}
+          <div className="col gap6 u-padding-16px u-background-band u-border-radius-r-control">
+            {details.map((d, i) => <div key={i} className="row baseline gap8"><span className="u-width-4px u-height-4px u-border-radius-2px u-background-muted u-flex-none u-transform-translateY-2px" /><span>{d}</span></div>)}
           </div>
         )}
         <div className="row gap10">
@@ -716,7 +839,7 @@ export function CopyTextSheet({ title, subtitle, initial, onCopy, onClose }: { t
           <Button onClick={onClose}>取消</Button>
           <Button kind="primary" onClick={async () => { await platform().copyText(text); setCopied(true); onCopy?.(); setTimeout(onClose, 600); }}>复制文本</Button>
         </>}>
-        <textarea className="field" value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 220, width: "100%" }} />
+        <textarea className="field u-min-height-220px u-width-100pct" value={text} onChange={(e) => setText(e.target.value)} />
       </SheetScaffold>
     </Modal>
   );
@@ -724,24 +847,25 @@ export function CopyTextSheet({ title, subtitle, initial, onCopy, onClose }: { t
 
 // MARK: - 状态
 
-export function EmptyStateView({ symbol, title, message, actionTitle, action, style }: { symbol: string; title: string; message: string; actionTitle?: string; action?: () => void; style?: CSSProperties }) {
+export function EmptyStateView({ symbol, art, title, message, actionTitle, action, style }: { symbol: string; art?: EmptyArtName; title: string; message: string; actionTitle?: string; action?: () => void; style?: CSSProperties }) {
   return (
-    <div className="col appear" style={{ alignItems: "center", gap: 12, padding: 40, width: "100%", ...style }}>
-      <span className="empty-ic"><Icon name={symbol} size={22} /></span>
-      <div className="col gap4" style={{ alignItems: "center", maxWidth: 380, textAlign: "center" }}>
-        <div className="t-section">{title}</div>
-        <div className="muted">{message}</div>
+    <div className="col appear u-align-items-center u-gap-12px u-padding-40px u-width-100pct" style={{ ...style }}>
+      {/* beta.22 多邻国式空状态：大号厚底边徽章 + 圆体标题 + 一句说明 + 一个主按钮 */}
+      {art ? <EmptyArt name={art} /> : <span className="empty-ic"><Icon name={symbol} size={36} strokeWidth={2.5} /></span>}
+      <div className="col gap6 u-align-items-center u-max-width-380px u-text-align-center">
+        <div className="t-headline">{title}</div>
+        <div className="muted empty-msg">{message}</div>
       </div>
-      {actionTitle && action && <Button kind="primary" size="small" onClick={action} style={{ marginTop: 4 }}>{actionTitle}</Button>}
+      {actionTitle && action && <Button className="u-margin-top-4px" kind="primary" onClick={action}>{actionTitle}</Button>}
     </div>
   );
 }
 
 export function ErrorStateView({ title, message, retryTitle = "重试", retry }: { title: string; message: string; retryTitle?: string; retry?: () => void }) {
   return (
-    <div className="col appear" style={{ alignItems: "center", gap: 12, padding: 40, width: "100%" }}>
-      <span className="empty-ic" style={{ background: "var(--danger-soft)", color: "var(--danger)" }}><Icon name="exclamationmark.triangle.fill" size={20} /></span>
-      <div className="col gap4" style={{ alignItems: "center", maxWidth: 380, textAlign: "center" }}>
+    <div className="col appear u-align-items-center u-gap-12px u-padding-40px u-width-100pct">
+      <span className="empty-ic u-background-danger-soft u-color-danger"><Icon name="exclamationmark.triangle.fill" size={20} /></span>
+      <div className="col gap4 u-align-items-center u-max-width-380px u-text-align-center">
         <div className="t-section">{title}</div>
         <div className="muted">{message}</div>
       </div>
@@ -759,16 +883,21 @@ export const Skeleton = ({ width, height = 12 }: { width?: number | string; heig
 /** 页头：面包屑 → 大标题 + 右侧操作 → 一行说明 → 数字卡（可选）。所有页面共用。 */
 export type PageStat = { label: string; value: number; unit?: string; tone?: "bad" | "warn" | "accent" | "ok"; icon?: string; onClick?: () => void };
 
+/** 5.6：从别处跳入时，页头的面包屑位置换成“‹ 返回 …”。由 Shell 提供。 */
+export const BackContext = createContext<{ label: string; onBack: () => void } | null>(null);
+
 export function PageHeader({ title, subtitle, children, stats, scope, crumb }: { title: ReactNode; subtitle?: ReactNode; children?: ReactNode; stats?: PageStat[]; scope?: string; crumb?: ReactNode }) {
+  const back = useContext(BackContext);
   return (
     <div className="page-head">
-      {crumb && <div className="crumb">{crumb}</div>}
+      {back ? <div className="crumb"><button className="back-link" onClick={back.onBack} title={`返回${back.label}`}><Icon name="chevron.left" size={12} strokeWidth={2.75} /><span className="ellipsis">{back.label}</span></button></div>
+        : crumb && <div className="crumb">{crumb}</div>}
       <div className="page-head-row">
-        <h1 className="t-page ellipsis grow">{title}</h1>
+        <h1 className="t-page ellipsis grow" tabIndex={-1}>{title}</h1>
         {children}
       </div>
       {(subtitle || scope) && <div className="sub">{subtitle ?? `范围：${scope}`}</div>}
-      {!!stats?.length && <div style={{ marginTop: 12 }}><Metrics stats={stats} /></div>}
+      {!!stats?.length && <div className="u-margin-top-12px"><Metrics stats={stats} /></div>}
     </div>
   );
 }
@@ -781,7 +910,7 @@ export function Metrics({ stats }: { stats: PageStat[] }) {
         const tone = st.tone === "bad" && st.value ? "bad" : st.tone === "warn" && st.value ? "warn" : "";
         const icon = st.icon ?? (tone === "bad" ? "exclamationmark.circle.fill" : tone === "warn" ? "clock" : "checkmark.circle.fill");
         const body = <>
-          <span className="v"><Icon name={icon} size={20} /><TweenNumber value={st.value} />{st.unit && <span className="big-unit" style={{ alignSelf: "flex-end", paddingBottom: 6 }}>{st.unit}</span>}</span>
+          <span className="v"><Icon name={icon} size={20} /><TweenNumber value={st.value} />{st.unit && <span className="big-unit u-align-self-flex-end u-padding-bottom-6px">{st.unit}</span>}</span>
           <span className="t-label">{st.label}</span>
         </>;
         return st.onClick
@@ -836,7 +965,7 @@ export function Card({ title, action, children, tone, flush, style, className }:
 /** 完成度条：与 ProgressBar 同一套样式，满了为绿，未满为琥珀。 */
 export function ProgressTrack({ value, width = 48 }: { value: number; width?: number }) {
   const v = Math.max(0, Math.min(1, value));
-  return <span aria-hidden className="progress" style={{ display: "block", width }}><span className={`progress-fill ${v >= 1 ? "green" : "amber"}`} style={{ width: `${v * 100}%` }} /></span>;
+  return <span aria-hidden className="progress u-display-block" style={{ width }}><span className={`progress-fill ${v >= 1 ? "green" : "amber"}`} style={{ width: `${v * 100}%` }} /></span>;
 }
 
 // ---------- 5.5：设计系统补齐的组件 ----------
@@ -891,7 +1020,9 @@ export function useNarrow(ref: React.RefObject<HTMLElement>, px: number) {
 export type Fate = "omit" | "asis" | "wm";
 /** 清单每行的去向：不放入 / 原样 / 加水印。limited 时只有前两段（不能加水印或未开水印）。 */
 export function FileFate({ value, onChange, limited, disabled, label }: { value: Fate; onChange: (v: Fate) => void; limited?: boolean; disabled?: boolean; label: string }) {
-  const opts: [Fate, string][] = limited ? [["omit", "不放入"], ["asis", "原样"]] : [["omit", "不放入"], ["asis", "原样"], ["wm", "加水印"]];
+  // 5.6：只有“放不放”两种去向时用复选框，不再用分段控件。
+  if (limited) return <Checkbox checked={value !== "omit"} disabled={disabled} ariaLabel={`放入 ${label}`} onChange={(on) => onChange(on ? "asis" : "omit")}>放入</Checkbox>;
+  const opts: [Fate, string][] = [["omit", "不放入"], ["asis", "原样"], ["wm", "加水印"]];
   return <div className="fate" role="radiogroup" aria-label={`${label}的去向`}>
     {opts.map(([v, l]) => <button key={v} role="radio" aria-checked={value === v} disabled={disabled} className={`${value === v ? "on" : ""} ${v}`} onClick={() => value !== v && onChange(v)}>{l}</button>)}
   </div>;
@@ -952,12 +1083,33 @@ export function SliderRow(p: { label: string; value: number; min: number; max: n
 
 /** 5.5.5：单选选项卡（圆形单选 + 标题 + 说明），选中时 green-soft 底、品牌绿描边。children 放在说明下方（如生效日）。 */
 export function RadioCard({ selected, onSelect, title, detail, children }: { selected: boolean; onSelect: () => void; title: string; detail: ReactNode; children?: ReactNode }) {
-  return <div className={`option-card radio ${selected ? "on" : ""}`} role="radio" aria-checked={selected} tabIndex={0} onClick={onSelect}
-    onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === " " || e.key === "Enter")) { e.preventDefault(); onSelect(); } }} style={{ flexDirection: "row", gap: 12, cursor: "pointer" }}>
+  return <div className={`option-card radio ${selected ? "on" : ""} u-flex-direction-row u-gap-12px u-cursor-pointer`} role="radio" aria-checked={selected} tabIndex={0} onClick={onSelect}
+    onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === " " || e.key === "Enter")) { e.preventDefault(); onSelect(); } }}>
     <span aria-hidden="true" className={`mark radio-dot${selected ? " on" : ""}`} />
-    <span className="col grow" style={{ gap: 6, minWidth: 0 }}>
+    <span className="col grow u-gap-6px u-min-width-0">
       <span className="t-row">{title}</span><span className="t-meta muted">{detail}</span>
       {selected && children && <span onClick={(e) => e.stopPropagation()}>{children}</span>}
     </span>
   </div>;
+}
+
+/** 5.6.0（Figma 规范 23 惊喜时刻）：完成类空状态的文案按天轮换，同一天不变 */
+export function delight(lines: string[], seed = new Date()): string {
+  const day = Math.floor((seed.getTime() - seed.getTimezoneOffset() * 60_000) / 86_400_000);
+  return lines[((day % lines.length) + lines.length) % lines.length];
+}
+
+/** 5.6.0 RC（性能）：长列表分批渲染。先画前 step 行，滚到底部附近再接着画；resetKey 变化（筛选、搜索）时回到第一批。 */
+export function useProgressive(total: number, resetKey: string, step = 150, mustShow = 0): { limit: number; sentinel: ReactNode } {
+  const [limit, setLimit] = useState(step);
+  const key = useRef(resetKey);
+  if (key.current !== resetKey) { key.current = resetKey; if (limit !== step) setLimit(step); }
+  const eff = Math.max(limit, mustShow + 1);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current; if (!el || eff >= total) return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setLimit((l) => Math.max(l, eff) + step); }, { rootMargin: "800px 0px" });
+    io.observe(el); return () => io.disconnect();
+  }, [eff, total, step]);
+  return { limit: eff, sentinel: eff < total ? <div ref={ref} className="progressive-sentinel" aria-hidden="true" /> : null };
 }

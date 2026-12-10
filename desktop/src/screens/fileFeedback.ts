@@ -25,5 +25,5 @@ export function inboxResultFeedback(added: number, duplicates: number, unsupport
 
 export function partialPacketFeedback(titles: string[]): string | null {
   const missing = [...new Set(titles.map((title) => title.trim()).filter(Boolean))];
-  return missing.length ? `已生成部分材料包，缺少${missing.join("、")}。` : null;
+  return missing.length ? `已生成部分文件包，缺少${missing.join("、")}。` : null;
 }

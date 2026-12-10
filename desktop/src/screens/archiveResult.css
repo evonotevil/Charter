@@ -1,3 +1,4 @@
+@layer base {
 .archive-result-sheet {
   width: 792px;
   max-height: min(720px, calc(100vh - 48px));
@@ -91,7 +92,7 @@
 .archive-readiness-count {
   color: var(--amber-text);
   font-size: var(--fs-body);
-  font-weight: 700;
+  font-weight: var(--fw-title);
   font-variant-numeric: tabular-nums;
 }
 
@@ -135,4 +136,6 @@
     min-width: 0;
     text-align: left;
   }
+}
+
 }

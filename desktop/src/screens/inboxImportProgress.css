@@ -1,3 +1,4 @@
+@layer base {
 .inbox-import-progress { display: grid; gap: var(--space-4); width: 100%; }
 
 .inbox-import-current,
@@ -95,4 +96,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .inbox-import-track > span { transition: none; }
+}
+
 }

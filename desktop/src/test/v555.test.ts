@@ -85,7 +85,7 @@ describe("清空与删除", () => {
   it("清空所有数据会清掉发送记录", async () => {
     const { s } = await fresh();
     await buildPacket(packetItems(bank(s), hk(s), s), bank(s), hk(s), s, {});
-    expect(s.clearSummaryLines.some((l) => l.startsWith("材料包发送记录"))).toBe(true);
+    expect(s.clearSummaryLines.some((l) => l.startsWith("文件包导出记录"))).toBe(true);
     await s.clearAllData();
     expect(s.data.sends).toHaveLength(0);
   });

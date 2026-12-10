@@ -331,6 +331,21 @@ export function inboxItemLookup(s: Store): (path: string) => InboxItem | undefin
   return (path) => byPath.get(comparablePath(path));
 }
 
+/**
+ * rc.10（P1-1）：文件类型跟着公司法域走。识别出的类型（例如英属维尔京群岛的注册证书）不属于这家公司的法域时，
+ * 换成新法域里同一类别的类型：只有一个就用它；多个时优先名称最接近的，其次是档案里用得最多的；一个都没有返回 undefined。
+ */
+export function typeForJurisdiction(s: Store, typeID: string | undefined, jur: string): { typeID?: string; changed: boolean } {
+  const t = typeID ? s.docType(typeID) : undefined;
+  if (!t || t.owner !== "company" || !t.jurisdictions.length || t.jurisdictions.includes(jur)) return { typeID, changed: false };
+  const cands = s.data.library.documentTypes.filter((x) => x.owner === "company" && x.category === t.category && x.id !== t.id && (!x.jurisdictions.length || x.jurisdictions.includes(jur)));
+  if (!cands.length) return { typeID: undefined, changed: true };
+  const used = (id: string) => s.data.documents.filter((d) => d.typeID === id).length;
+  const score = (x: typeof cands[number]) => (x.name === t.name ? 1000 : x.name.includes(t.name) || t.name.includes(x.name) ? 500 : 0) + (x.jurisdictions.includes(jur) ? 100 : 0) + used(x.id);
+  const best = [...cands].sort((a, b) => score(b) - score(a))[0];
+  return { typeID: best.id, changed: true };
+}
+
 /** 单独解析当前归属；类型和归属都有效时才生成归档请求。 */
 export function resolveTarget(s: Store, i: InboxItem): { owner?: NodeRef; req?: Omit<ArchiveRequest, "path">; problem?: string; category?: InboxCategory } {
   const chosen = compatibleChosenTarget(s, i);
@@ -343,6 +358,8 @@ export function resolveTarget(s: Store, i: InboxItem): { owner?: NodeRef; req?: 
   if (category === "company") {
     owner ??= i.companyID ? ref("company", i.companyID) : undefined;
     if (!owner || owner.kind !== "company") return { category, problem: "选一家公司" };
+    const co = s.company(owner.id);
+    if (co && !chosen.typeID) typeID = typeForJurisdiction(s, typeID, co.jurisdiction).typeID; // 用户亲手选的类型不改
     if (!typeID || s.docType(typeID)?.owner !== "company") return { category, owner, problem: "选文件类型" };
   } else {
     owner ??= i.personIDs?.[0] ? ref("person", i.personIDs[0]) : undefined;

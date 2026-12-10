@@ -109,7 +109,9 @@ export const isWeekend = (d: Day) => {
 
 export const short = (d: Day) => `${month(d)}月${dayOf(d)}日`;
 export const long = (d: Day) => `${year(d)}年${month(d)}月${dayOf(d)}日`;
-export const weekdayName = (d: Day) => ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"][weekday(d) - 1];
+export const weekdayName = (d: Day) => ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][weekday(d) - 1];
+/** beta.31（规范 3）：列表 / 卡片里的日期——当年省略年份，跨年带年份。输入框、表格对齐列、导出仍用 ISO。 */
+export const list = (d: Day) => display(d, today());
 
 export function display(d: Day, relativeTo: Day): string {
   return year(d) === year(relativeTo) ? short(d) : long(d);

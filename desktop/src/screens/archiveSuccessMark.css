@@ -1,3 +1,4 @@
+@layer base {
 .archive-success-mark {
   position: relative;
   display: inline-block;
@@ -55,4 +56,6 @@
   0%, 46.97% { transform: translate(calc(-1 * var(--spark-x)), calc(-1 * var(--spark-y))) scale(.45); opacity: 0; }
   62.12%, 75.76% { transform: none; opacity: 1; }
   100% { transform: translate(var(--spark-x), var(--spark-y)); opacity: 0; }
+}
+
 }

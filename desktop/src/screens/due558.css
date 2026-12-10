@@ -1,3 +1,4 @@
+@layer base {
 .due-page-inner {
   position: relative;
 }
@@ -53,7 +54,7 @@
 }
 
 .due-list-scroll .req.leaving {
-  animation-duration: 160ms;
+  animation-duration: var(--fast);
 }
 
 .due-list-scroll .req .date {
@@ -123,7 +124,7 @@
 .due-undo-message {
   min-width: 0;
   overflow: hidden;
-  font-weight: 650;
+  font-weight: var(--fw-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -135,7 +136,7 @@
   border-radius: var(--radius-input);
   color: inherit;
   font-size: var(--fs-small);
-  font-weight: 800;
+  font-weight: var(--fw-title);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -155,4 +156,6 @@
 @media (prefers-reduced-motion: reduce) {
   .due-undo { animation: none; }
   .due-burst-layer { visibility: hidden; }
+}
+
 }

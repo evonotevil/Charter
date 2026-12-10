@@ -113,9 +113,12 @@ export function useChildMotion<T extends HTMLElement>(scope?: string) {
   useLayoutEffect(() => {
     const host = ref.current;
     if (!host) return;
+    const els = host.querySelectorAll<HTMLElement>("[data-mid]");
+    // 5.6.0 RC（性能）：超过 200 行时逐行测量位置会卡住整页，这时不做增删动效
+    if (els.length > 200) { prev.current = null; lastScope.current = scope; return; }
     const now = new Map<string, { el: HTMLElement; left: number; top: number; width: number; height: number }>();
     const h = host.getBoundingClientRect();
-    for (const el of host.querySelectorAll<HTMLElement>("[data-mid]")) {
+    for (const el of els) {
       if (el.classList.contains("ghost-out")) continue;
       const r = el.getBoundingClientRect();
       now.set(el.dataset.mid!, { el, left: r.left - h.left + host.scrollLeft - host.clientLeft, top: r.top - h.top + host.scrollTop - host.clientTop, width: r.width, height: r.height });

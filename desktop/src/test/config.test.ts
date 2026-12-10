@@ -60,6 +60,6 @@ describe("config import of an identical file", () => {
     s.commit((d) => { d.library.packets[0].name = "改"; d.settings.notificationHour = 21; });
     const d = configImportDiff(s, await readConfig("/out/c.json"), "merge");
     expect(d.changes).toBe(2);
-    expect(d.lines.join("|")).toContain("用途：更新 1 个");
+    expect(d.lines.join("|")).toContain("模板：更新 1 个");
   });
 });

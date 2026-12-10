@@ -1,5 +1,6 @@
 // 命令面板（Ctrl/⌘ K）与持股链条查询。移植自 QueryViews.swift。
 
+import { EmptyArt } from "../ui/EmptyArt";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type Company, type NodeRef, type PacketTemplate, isActiveOn, ref, sameRef, latinPad } from "../domain/models";
 import { breakdown, chainHasNominee, chainPaths, percentLabel } from "../domain/engine";
@@ -51,7 +52,7 @@ function searchSections(store: Store, recentCompanyIDs: string[], q: string) {
         if (v === "packet") {
           if (!p.purposes.length) out.push({ act: { kind: "packet", companyID: c.id }, title: `为 ${c.name} 准备文件包`, symbol: "shippingbox" });
           else for (const t of p.purposes) out.push({ act: { kind: "packet", companyID: c.id, purposeID: t.id }, title: `为 ${c.name} 准备${latinPad(t.name)}文件包`, symbol: "shippingbox" });
-        } else if (v === "upload") out.push({ act: { kind: "upload", companyID: c.id }, title: `上传材料到 ${c.name}`, symbol: "square.and.arrow.up" });
+        } else if (v === "upload") out.push({ act: { kind: "upload", companyID: c.id }, title: `上传文件到 ${c.name}`, symbol: "square.and.arrow.up" });
         else if (v === "reissue" && false) { const gaps = gapTypeIDs(c); if (gaps.length) out.push({ act: { kind: "reissue", companyID: c.id, typeIDs: gaps }, title: `请 ${store.party(c.defaultPartyID)?.name ?? "中介"} 补发 ${c.name} 缺少的文件`, symbol: "envelope" }); }
         else if (v === "change") out.push({ act: { kind: "change", companyID: c.id }, title: `修改 ${c.name} 的资料`, symbol: "arrow.triangle.2.circlepath" });
         else out.push({ act: { kind: "structure", companyID: c.id }, title: `在结构图里看 ${c.name}`, symbol: "point.3.connected.trianglepath.dotted" });
@@ -62,8 +63,8 @@ function searchSections(store: Store, recentCompanyIDs: string[], q: string) {
   const globalActions = (text: string | null): Action[] => {
     const all: Action[] = [
       { act: { kind: "newCompany" }, title: "新建公司", symbol: "plus.square" },
-      { act: { kind: "newGroup" }, title: "新建集团", symbol: "square.stack.3d.up" },
-      { act: { kind: "uploadAny" }, title: "上传材料", symbol: "square.and.arrow.up" },
+      { act: { kind: "newGroup" }, title: "新建品牌", symbol: "square.stack.3d.up" },
+      { act: { kind: "uploadAny" }, title: "上传文件", symbol: "square.and.arrow.up" },
       { act: { kind: "calendar" } as Act, title: "查看全部到期", symbol: "calendar" },
       { act: { kind: "settings", pane: "reminders" }, title: "设置", symbol: "gearshape" },
     ];
@@ -133,14 +134,13 @@ export function QuickSearch({ onClose }: { onClose: () => void }) {
     const start = cur < 0 ? (d > 0 ? -1 : flat.length) : cur;
     setSelectedID(flat[Math.min(Math.max(start + d, 0), flat.length - 1)].id);
   };
-  const hint = (t: string, on: boolean) => <span className="t-meta" style={{ flex: "none", color: on ? "color-mix(in srgb, var(--on-selection) 70%, transparent)" : "var(--muted)" }}>{t}</span>;
+  const hint = (t: string, _on: boolean) => <span className="t-meta u-flex-none qs-kbd">{t}</span>;
   return (
-    <Modal onClose={onClose} ariaLabel="查找">
-      <div className="col sheet" style={{ width: 600, height: "min(460px, 80vh)", padding: 0, overflow: "hidden" }}>
-        <div className="row gap10" style={{ height: 60, padding: "0 12px 0 18px", flex: "none" }}>
+    <Modal onClose={onClose} ariaLabel="查找" dismissOnBackdrop>
+      <div className="col sheet u-width-600px u-height-min-460px-80vh u-padding-0 u-overflow-hidden">
+        <div className="row gap10 u-height-60px u-padding-0-12px-0-18px u-flex-none">
           <Icon name="magnifyingglass" size={16} className="muted" />
-          <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="公司、人名，或“远澜 开户”这样的一句话" className="grow"
-            style={{ border: 0, outline: "none", background: "transparent", fontSize: 19, color: "inherit", minWidth: 0 }}
+          <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="公司、人名，或“远澜 开户”这样的一句话" className="grow u-border-0 u-outline-none u-background-transparent u-font-size-fs-title u-color-inherit u-min-width-0"
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
               else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
@@ -150,37 +150,38 @@ export function QuickSearch({ onClose }: { onClose: () => void }) {
         </div>
         <div className="hairline" />
         {!sections.length ? (
-          <div className="col grow" style={{ justifyContent: "center", alignItems: "center", gap: 6 }}>
+          <div className="col grow u-justify-content-center u-align-items-center u-gap-6px">
+            {q && <EmptyArt name="magnifier" />}{/* rc.10（规范 22）：全局搜索无结果插画 */}
             <span className="t-body muted">{q ? `没有找到“${query}”。` : "输入名称、注册编号或人名，按回车打开第一个结果。"}</span>
             <span className="t-meta muted">按 Esc 关闭</span>
           </div>
         ) : (
-          <div ref={listRef} className="scroll grow col" style={{ padding: 8, gap: 2 }} role="listbox">
+          <div ref={listRef} className="scroll grow col u-padding-8px u-gap-2px" role="listbox">
             {sections.map((s) => (
-              <div key={s.id} className="col" style={{ gap: 2 }}>
-                <span className="t-micro muted" style={{ padding: "8px 10px 2px" }}>{s.title}</span>
+              <div key={s.id} className="col u-gap-2px">
+                <span className="t-micro muted u-padding-8px-10px-2px">{s.title}</span>
                 {s.hits.map((h) => {
                   const on = h.id === selectedID;
-                  const fg = on ? "var(--on-selection)" : "var(--ink)";
-                  const sub = on ? "color-mix(in srgb, var(--on-selection) 70%, transparent)" : "var(--muted)";
+                  const fg = "var(--ink)";
+                  const sub = "var(--muted)";
                   return (
-                    <button key={h.id} data-hit={h.id} role="option" aria-selected={on} className="row gap10" onMouseEnter={() => setSelectedID(h.id)} onClick={() => run(h)}
-                      style={{ height: 46, padding: "0 10px", borderRadius: "var(--r-input)", textAlign: "left", background: on ? "var(--selection)" : undefined, color: fg, flex: "none" }}>
+                    <button key={h.id} data-hit={h.id} role="option" aria-selected={on} className={`row gap10 u-height-46px u-padding-0-10px u-border-radius-r-input u-text-align-left u-flex-none qs-hit ${on ? "on" : ""}`} onMouseEnter={() => setSelectedID(h.id)} onClick={() => run(h)}
+                      style={{ color: fg }}>
                       {h.kind === "company" ? <>
-                        <JurisdictionBadge code={h.c.jurisdiction} size={30} highlighted={on} />
-                        <span className="col grow" style={{ gap: 1, minWidth: 0 }}>
-                          <span className="ellipsis" style={{ fontSize: 15, fontWeight: 500 }}>{h.c.name}</span>
+                        <JurisdictionBadge code={h.c.jurisdiction} size={30} />
+                        <span className="col grow u-gap-1px u-min-width-0">
+                          <span className="ellipsis u-font-size-fs-subtitle u-font-weight-fw-regular">{h.c.name}</span>
                           <span className="t-meta ellipsis" style={{ color: sub }}>{h.subtitle}</span>
-                        </span>{hint("↩ 打开", on)}
+                        </span>{on && hint("↩ 打开", on)}
                       </> : h.kind === "person" ? <>
-                        <Avatar name={h.p.name} size={30} highlighted={on} />
-                        <span className="col grow" style={{ gap: 1, minWidth: 0 }}>
-                          <span className="ellipsis" style={{ fontSize: 15, fontWeight: 500 }}>{h.p.name}</span>
+                        <Avatar name={h.p.name} size={30} />
+                        <span className="col grow u-gap-1px u-min-width-0">
+                          <span className="ellipsis u-font-size-fs-subtitle u-font-weight-fw-regular">{h.p.name}</span>
                           <span className="t-meta" style={{ color: sub }}>{(() => { const n = store.data.appointments.filter((a) => a.personID === h.p.id && isActiveOn(a, store.today)).length; return n ? `任 ${n} 家公司董事或高管` : "人员"; })()}</span>
-                        </span>{hint("↩ 打开", on)}
+                        </span>{on && hint("↩ 打开", on)}
                       </> : <>
-                        <span style={{ width: 30, height: 30, borderRadius: 8, display: "grid", placeItems: "center", flex: "none", background: on ? "color-mix(in srgb, var(--on-selection) 12%, transparent)" : "var(--band)", color: on ? fg : "var(--muted)" }}><Icon name={h.a.symbol} size={13} /></span>
-                        <span className="ellipsis grow" style={{ fontSize: 15, fontWeight: 500 }}>{h.a.title}</span>{hint("↩ 执行", on)}
+                        <span className="u-width-30px u-height-30px u-border-radius-radius-pill u-display-grid u-place-items-center u-flex-none" style={{ background: on ? "color-mix(in srgb, var(--on-selection) 12%, transparent)" : "var(--band)", color: on ? fg : "var(--muted)" }}><Icon name={h.a.symbol} size={13} /></span>
+                        <span className="ellipsis grow u-font-size-fs-subtitle u-font-weight-fw-regular">{h.a.title}</span>{on && hint("↩ 执行", on)}
                       </>}
                     </button>
                   );
@@ -206,11 +207,11 @@ export function ChainQuery({ from: initialFrom, to: initialTo, onClose }: { from
   const total = chains.reduce((a, c) => a + c.percent, 0);
   const b = to ? breakdown(to, store.data.holdings, store.today) : null;
   return (
-    <Modal onClose={onClose}>
+    <Modal onClose={onClose} dismissOnBackdrop>
       <SheetScaffold title="查询持股链条" subtitle="列出从某人或某公司到目标公司的所有持股路径，含代持。" width={640} height={600} onSubmit={onClose}
         leading={chains.length ? <Button onClick={() => { void platform().copyText(chains.map((c) => store.chainText(c)).join("\n")); store.showToast("链条已复制。"); }}>复制链条</Button> : null}
         trailing={<Button kind="primary" onClick={onClose}>完成</Button>}>
-        <div className="col" style={{ gap: 18 }}>
+        <div className="col u-gap-18px">
           <FormGroup title="查询">
             <FieldRow label="起点"><SelectField describe={(r) => refInfo(store, r)} options={fromOptions} value={from as NodeRef} onChange={setFrom} placeholder="选择人或公司" minWidth={320} keyOf={(r) => (r ? `${r.kind}:${r.id}` : "")} /></FieldRow>
             <FieldRow label="目标公司"><SelectField describe={(id) => companyInfo(store, id)} options={companies.map((c) => [c.id, c.name] as [string, string])} value={to as string} onChange={setTo} placeholder="选择公司" minWidth={320} /></FieldRow>
@@ -218,19 +219,19 @@ export function ChainQuery({ from: initialFrom, to: initialTo, onClose }: { from
           <div className="col gap10">
             {!from || !to ? <span className="t-body muted">选好起点和目标公司，Charter 会列出所有持股路径。</span>
               : !chains.length ? <>
-                <span className="row gap6" style={{ fontSize: 15, fontWeight: 600 }}><Icon name="magnifyingglass" />根据当前已录入关系，未找到持股路径</span>
+                <span className="row gap6 u-font-size-fs-subtitle u-font-weight-fw-strong"><Icon name="magnifyingglass" />根据当前已录入关系，未找到持股路径</span>
                 <span className="t-body muted">未找到不代表实际不存在；结果受股东和代持信息的录入范围影响。</span>
               </> : <>
-                <span className="row gap6" style={{ fontSize: 15, fontWeight: 600 }}><Icon name="checkmark.circle.fill" />找到 {chains.length} 条持股路径，路径比例合计 {percentLabel(total)}</span>
+                <span className="row gap6 u-font-size-fs-subtitle u-font-weight-fw-strong"><Icon name="checkmark.circle.fill" />找到 {chains.length} 条持股路径，路径比例合计 {percentLabel(total)}</span>
                 {chains.map((c) => (
-                  <div key={c.id} className="col gap4" style={{ padding: 12, borderRadius: "var(--r-control)", background: "var(--band)" }}>
+                  <div key={c.id} className="col gap4 u-padding-12px u-border-radius-r-control u-background-band">
                     <span className="selectable">{store.chainText(c)}</span>
                     {chainHasNominee(c) && <span className="t-meta amber-text">包含已记录的代持关系</span>}
                   </div>
                 ))}
               </>}
             {b && b.unknown > 0.005 && <span className="row gap6 amber-text"><Icon name="exclamationmark.triangle" />目标公司有 {percentLabel(b.unknown)} 的最终持股尚未识别</span>}
-            {b && b.cyclicCompanyIDs.length > 0 && <span className="amber-text">存在循环持股；简单路径合计不能作为最终受益比例。请核对结构并单独计算。</span>}
+            {b && b.cyclicCompanyIDs.length > 0 && <span className="amber-text">持股有循环，间接持有比例无法直接算出，请单独核对。</span>}
           </div>
         </div>
       </SheetScaffold>

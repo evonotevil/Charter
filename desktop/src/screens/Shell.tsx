@@ -1,17 +1,19 @@
-// 主窗口外壳：侧栏（集团切换、五个页面、同步状态与设置）、页面区、弹窗、提示条。移植自 RootView。
+// 主窗口外壳：侧栏（品牌切换、五个页面、同步状态与设置）、页面区、弹窗、提示条。移植自 RootView。
 
 import { showUpdateBadge, subscribeUpdate } from "../services/update";
 import { DemoBanner, TourOverlay } from "./Tour";
 import { isDemo, isTourDemo } from "../state/demo";
+import { startAutoBackup } from "../services/autoBackup";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useApp } from "../state/hooks";
 import { sections, workspaceSections, type Section } from "../state/router";
 import { ungrouped } from "../state/store";
 import { Icon } from "../ui/Icon";
-import { hasActiveModal, ActionMenu, Button, CountBadge, Pill, shortcutLabel, ErrorStateView, Modal, Skeleton, Spinner, divider, item } from "../ui/kit";
+import { BackContext, hasActiveModal, ActionMenu, Button, CountBadge, Pill, shortcutLabel, ErrorStateView, Modal, Skeleton, Spinner, divider, item } from "../ui/kit";
 import { syncNeedsAttention, syncSymbol, syncTitle } from "../state/sync";
 import { platform } from "../platform/platform";
+import { requestOpenBackup } from "../services/openBackup";
 import { SheetHost } from "./SheetHost";
 import { CompaniesView } from "./Companies";
 import { FilesView } from "./Files";
@@ -37,11 +39,10 @@ export function GroupIcon({ groupID, size = 22, fill = "var(--band)" }: { groupI
     p.stat(path).then((s) => setSrc(s.exists ? p.fileURL(path) + `?v=${s.mtime}` : null)).catch(() => setSrc(null));
   }, [g?.iconFileName, store.folder.root]);
   const r = size * 0.28;
-  if (src) return <img src={src} alt="" style={{ width: size, height: size, borderRadius: r, objectFit: "cover", flex: "none" }} />;
+  if (src) return <img className="u-object-fit-cover u-flex-none" src={src} alt="" style={{ width: size, height: size, borderRadius: r }} />;
   const text = groupID === null ? null : groupID === ungrouped ? "独" : ([...(g?.name.trim() ?? "")][0] ?? "集");
   return (
-    <span aria-hidden style={{ width: size, height: size, borderRadius: r, background: fill, boxShadow: "inset 0 0 0 1px var(--hairline)", flex: "none",
-      display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: size * 0.46, fontWeight: 600 }}>
+    <span className="u-box-shadow-inset-0-0-0-1px-hairline u-flex-none u-display-inline-flex u-align-items-center u-justify-content-center u-font-weight-fw-strong" aria-hidden style={{ width: size, height: size, borderRadius: r, background: fill, fontSize: size * 0.46 }}>
       {text ?? <Icon name="square.stack.3d.up" size={size * 0.48} />}
     </span>
   );
@@ -78,6 +79,8 @@ function Sidebar() {
   const [logoTip, setLogoTip] = useState(false);
   const logoButton = useRef<HTMLButtonElement>(null);
   const [narrow, setNarrow] = useState(isNarrowWindow);
+  useEffect(() => startAutoBackup(store), [store]);
+  useEffect(() => platform().watchOpenBackups?.((f) => { requestOpenBackup(f); router.openSettings("backup"); }), []);
   useEffect(() => { const r = () => setNarrow(isNarrowWindow()); window.addEventListener("resize", r); return () => window.removeEventListener("resize", r); }, []);
   const rail = railPref || narrow;
   // useLayoutEffect 会在首帧绘制前发出状态；浏览器和非 macOS Electron 没有副作用。
@@ -94,7 +97,7 @@ function Sidebar() {
   }, [narrow]);
   const soon = store.openObligations.filter((o) => D.daysBetween(store.today, o.due) <= 30);
   const overdue = soon.filter((o) => o.due < store.today).length;
-  // 与文件页“需处理”同一口径：当前集团范围内的公司文件 + 全部个人文件
+  // 与文件页“需处理”同一口径：当前品牌范围内的公司文件 + 全部个人文件
   const gscope = store.companyIDsForFilter(router.groupFilter);
   const missing = store.documentsNeedingAttention.filter((d) => d.owner.kind === "person" || !gscope || gscope.has(d.owner.id)).length;
   const groupExists = (id: string) => !!store.group(id);
@@ -103,12 +106,12 @@ function Sidebar() {
   const active = (id: Section) => router.section === id || (id === "people" && (router.section === "agents" || router.section === "parties")) || (id === "companies" && router.section === "overview");
   const hasUpdate = useSyncExternalStore(subscribeUpdate, showUpdateBadge);
   const navButton = (sec: { id: Section; title: string; symbol: string }, i?: number) => {
-    const n = sec.id === "due" ? soon.length : sec.id === "files" ? missing : 0;
+    const n = sec.id === "due" ? overdue : sec.id === "files" ? missing : 0;
     const bad = sec.id === "due" && overdue > 0;
     return (
       <button key={sec.id} className="nav-item" aria-current={active(sec.id) ? "page" : undefined} onClick={() => router.go(sec.id)}
         title={rail ? sec.title : i !== undefined ? `${sec.title}（${shortcutLabel(String(i + 1))}）` : sec.title} aria-label={rail ? sec.title : undefined}>
-        <span className="ic"><Icon name={sec.symbol} size={17} /></span>
+        <span className="ic"><Icon name={sec.symbol} size={18} strokeWidth={2.4} /></span>
         <span className="lbl grow ellipsis">{sec.title}</span>
         {n > 0 && <span className="nav-count"><CountBadge count={n} tone={bad ? "bad" : undefined} /></span>}
         {sec.id === "settings" && hasUpdate && <span className="nav-count"><Pill text="有新版本" kind="valid" /></span>}
@@ -130,9 +133,9 @@ function Sidebar() {
           <span className="brand-word">Charter</span>
           {!rail && <><span className="spacer" /><ActionMenu icon="plus" size="small" ariaLabel="新建" showsChevron={false} entries={[
             item("新建公司", "building.2", () => router.open({ kind: "newCompany" }), { shortcut: shortcutLabel("N", true) }),
-            item("新建集团", "square.stack.3d.up", () => router.openSettings("groups", "new")),
+            item("新建品牌", "square.stack.3d.up", () => router.openSettings("groups", "new")),
             divider,
-            item("上传材料…", "square.and.arrow.up", () => void router.chooseFiles(router.currentImportContext(groupExists)), { shortcut: shortcutLabel("I") }),
+            item("上传文件…", "square.and.arrow.up", () => void router.chooseFiles(router.currentImportContext(groupExists)), { shortcut: shortcutLabel("I") }),
           ]} /></>}
         </div>
         <button className="side-search" onClick={() => router.open({ kind: "quickSearch" })} aria-label={rail ? "搜索公司或人" : undefined} title={rail ? `搜索（${shortcutLabel("K")}）` : undefined}>
@@ -141,12 +144,7 @@ function Sidebar() {
       </div>
       <nav className="nav" aria-label="主要页面">{sections.map((x, i) => navButton(x, i))}</nav>
       <span className="spacer drag-region" aria-hidden="true" />
-      {!rail && (soon.length > 0
-        ? <button className={`side-card ${tone}`} onClick={() => router.go("due")}>
-            <span className="t-subtitle">{overdue ? `${overdue} 件已逾期` : `30 天内 ${soon.length} 件`}</span>
-            <span className="t-meta">{overdue ? "先处理逾期的，再看快到期的。" : "按日历一件件来。"}</span>
-          </button>
-        : <span className="t-meta muted" style={{ padding: "0 12px" }}>30 天内没有申报事项</span>)}
+
       <nav className="nav" aria-label="工作区">
         <span className="nav-head">工作区</span>
         {workspaceSections.map((x) => navButton(x))}
@@ -225,6 +223,7 @@ export function Shell() {
       for (const el of document.querySelectorAll(".scrollbar-auto-hide")) el.classList.remove("scrollbar-auto-hide");
     };
   }, []);
+  const back = useBackNavigation();
   const inCalendarFooter = router.section === "due" && !router.sheet && !blocked && !store.errorMessage;
   const feedbackHost = useSheetFeedbackHost(!!store.toast);
   const toast = store.toast && (
@@ -233,7 +232,7 @@ export function Shell() {
       <span className="dot" data-kind={store.toast.kind}>
         <Icon name={toastIcons[store.toast.kind]} size={13} strokeWidth={2.5} />
       </span>
-      <span style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{store.toast.text}</span>
+      <span className="u-display-mwebkitmbox u--webkit-line-clamp-2px u--webkit-box-orient-vertical u-overflow-hidden">{store.toast.text}</span>
       {store.toast.action && <button onClick={() => { const a = store.toast!.action!; store.dismissToast(); a(); }}>{store.toast.actionTitle}</button>}
     </div>
   );
@@ -243,14 +242,14 @@ export function Shell() {
       <main className="main" {...(blocked && !store.isImporting ? { inert: "" } as any : {})}>
         <div className="titlebar drag-region" />
         <DemoBanner />
-        <div className={animatePageEntry ? "col grow page-in" : "col grow"} key={pageKey(router)} style={{ minHeight: 0 }}><Page calendarFeedback={inCalendarFooter && !feedbackHost ? toast : null} /></div>
+        <BackContext.Provider value={back}><div className={`${animatePageEntry ? "col grow page-in" : "col grow"} u-min-height-0`} key={pageKey(router)}><Page calendarFeedback={inCalendarFooter && !feedbackHost ? toast : null} /></div></BackContext.Provider>
       </main>
       {demo && isTourDemo() && <TourOverlay />}
       <SheetHost />
       {feedbackHost ? createPortal(toast, feedbackHost) : !inCalendarFooter && toast}
       {store.isLoading && (
-        <div className="overlay" style={{ background: "color-mix(in srgb, var(--canvas) 60%, transparent)" }}>
-          <div className="col gap12 sheet" style={{ width: 300, padding: 24 }}>
+        <div className="overlay u-background-canvas-60">
+          <div className="col gap12 sheet u-width-300px u-padding-24px">
             <div className="row gap10 t-row"><Spinner />正在读取档案…</div>
             <Skeleton width={220} height={10} /><Skeleton width={160} height={10} />
             <div className="t-meta muted">读取完成前不会保存或修改数据</div>
@@ -258,10 +257,10 @@ export function Shell() {
         </div>
       )}
       {!store.isLoading && store.loadFailed && (
-        <div className="overlay" style={{ background: "transparent" }}>
-          <div className="sheet" style={{ maxWidth: 460 }}>
+        <div className="overlay u-background-transparent">
+          <div className="sheet u-max-width-460px">
             <ErrorStateView title="档案暂时处于保护状态" message="现有档案已保留。请检查数据文件夹或修复读取错误，再重新载入。" retryTitle="重新载入" retry={() => void store.load()} />
-            <div className="row" style={{ justifyContent: "center", paddingBottom: 24 }}>
+            <div className="row u-justify-content-center u-padding-bottom-24px">
               <Button size="small" kind="quiet" onClick={() => { router.go("sync"); }}>更换数据文件夹…</Button>
             </div>
           </div>
@@ -269,15 +268,37 @@ export function Shell() {
       )}
       {store.errorMessage && (
         <Modal onClose={() => store.setError(null)}>
-          <div className="sheet" style={{ width: 440, padding: 28, gap: 16 }}>
+          <div className="sheet u-width-440px u-padding-28px u-gap-16px">
             <div className="t-sheet">{store.loadFailed ? "档案已暂停保存" : "操作未完成"}</div>
             <div className="muted selectable">{store.errorMessage}</div>
-            <div className="row"><span className="spacer" /><Button kind="primary" autoFocus onClick={() => store.setError(null)}>好</Button></div>
+            <div className="row"><span className="spacer" /><Button kind="primary" autoFocus onClick={() => store.setError(null)}>知道了</Button></div>
           </div>
         </Modal>
       )}
     </div>
   );
+}
+
+/** 5.6：⌘[ / Alt+← 返回上一页；返回链接显示在页头的面包屑位置。 */
+function useBackNavigation() {
+  const { store, router } = useApp();
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (hasActiveModal() || !router.backTarget) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (((e.metaKey || e.ctrlKey) && e.key === "[") || (e.altKey && e.key === "ArrowLeft")) { e.preventDefault(); router.back(); }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [router]);
+  const to = router.backTarget;
+  if (!to) return null;
+  const label = to.section === "companies" && to.companyOpen && to.companyID ? store.company(to.companyID)?.name ?? "公司"
+    : to.section === "people" && to.personID ? store.person(to.personID)?.name ?? "人员与中介"
+    : to.section === "agents" ? "人员与中介"
+    : ({ companies: "公司总览", due: "申报日历", structure: "股权结构", files: "文件", people: "人员与中介", settings: "设置", sync: "设备与同步" } as Record<string, string>)[to.section] ?? "上一页";
+  return { label, onBack: () => router.back() };
 }
 
 const pageKey = (r: { section: Section; companyOpen: boolean; selectedCompanyID: string | null }) =>

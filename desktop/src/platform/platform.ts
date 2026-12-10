@@ -47,6 +47,15 @@ export interface Platform {
   /** 5.3.3：流式打包 ZIP（只在桌面端提供）。返回写入的字节数。 */
   /** 5.4：同步到系统日历（Mac：EventKit；Windows：桌面版 Outlook）。只在桌面端提供。 */
   calendarSync?(input: CalendarSyncInput): Promise<CalendarSyncResult>;
+  /** beta.25：加密备份（仅桌面端） */
+  /** beta.31：系统钥匙串保存的小段机密（自动备份密码） */
+  secretSet?(key: string, value: string | null): Promise<void>;
+  secretGet?(key: string): Promise<string | null>;
+  encryptBackup?(src: string, dst: string, password: string): Promise<void>;
+  decryptBackup?(src: string, dst: string, password: string): Promise<"ok" | "bad-password" | "damaged" | "not-backup">;
+  isEncryptedBackup?(file: string): Promise<boolean>;
+  /** 双击打开的备份文件路径（含启动前就排队的） */
+  watchOpenBackups?(cb: (path: string) => void): () => void;
   zipFiles?(target: string, entries: ({ name: string; path: string } | { name: string; text: string })[]): Promise<number>;
   stat(path: string): Promise<FileStat>;
   listDir(path: string): Promise<DirEntry[]>;

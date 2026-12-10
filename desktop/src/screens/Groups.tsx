@@ -1,4 +1,4 @@
-// 集团：新建/编辑（含图标）、添加上级或下级、集中管理成员。移植自 GroupViews.swift 与 GroupMembershipViews.swift。
+// 品牌：新建/编辑（含图标）、添加上级或下级、集中管理成员。移植自 GroupViews.swift 与 GroupMembershipViews.swift。
 
 import { useEffect, useState } from "react";
 import type { Day } from "../domain/day";
@@ -48,7 +48,7 @@ export function NodePicker({ title, onChange, allowPerson = true, allowCompany =
   );
 }
 
-// MARK: - 集团图标
+// MARK: - 品牌图标
 
 
 
@@ -83,7 +83,7 @@ export function RelationSheet({ companyID, upward, onClose }: { companyID: strin
     <Modal onClose={onClose}>
       <SheetScaffold title={upward ? "添加上级（股东）" : "添加下级公司"} subtitle={upward ? `为 ${company?.name ?? ""} 添加一位股东。` : `为 ${company?.name ?? ""} 添加一家下级公司。`} width={580} height={760} onSubmit={save}
         trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" disabled={!canSave} onClick={save}>添加</Button></>}>
-        <div className="col" style={{ gap: 18 }}>
+        <div className="col u-gap-18px">
           <FormGroup title={upward ? "股东" : "下级公司"}><NodePicker title="类型" onChange={setOther} allowPerson={upward} exclude={[self]} /></FormGroup>
           <FormGroup title="持股">
             <FieldRow label={upward ? "持有本公司" : "本公司持有"} error={bad ? "持股比例需大于 0、不超过 100%" : null}><PercentField value={percent} onChange={setPercent} invalid={bad} /></FieldRow>
@@ -91,17 +91,17 @@ export function RelationSheet({ companyID, upward, onClose }: { companyID: strin
             {upward && <Checkbox checked={nominee} onChange={setNominee}>这位股东是名义股东，代他人持有</Checkbox>}
           </FormGroup>
           {upward && nominee && <FormGroup title="实际受益人"><NodePicker title="类型" onChange={setBeneficial} exclude={[self]} /></FormGroup>}
-          {upward && topOf.length > 0 && <FormGroup title="集团顶层">
-            <Switch checked={promoteTop} onChange={setPromoteTop}>把新上级设为「{topOf.map((g) => g.name).join("、")}」的顶层</Switch>
-            <span className="t-meta muted">{company?.name} 现在是这个集团的顶层。打开后，集团顶层改为新上级，{company?.name} 排到它下面。</span>
+          {upward && topOf.length > 0 && <FormGroup title="品牌顶层">
+            <Switch checked={promoteTop} onChange={setPromoteTop}>把新上级设为“{topOf.map((g) => g.name).join("、")}”的顶层</Switch>
+            <span className="t-meta muted">{company?.name} 现在是这个品牌的顶层。打开后，品牌顶层改为新上级，{company?.name} 排到它下面。</span>
           </FormGroup>}
-          <span className="t-meta muted">保存后，集团层级和股权结构图会按新的持股关系自动重新排列。</span>
+          <span className="t-meta muted">保存后，品牌层级和股权结构图会按新的持股关系自动重新排列。</span>
         </div>
       </SheetScaffold>
     </Modal>
   );
 }
 
-// MARK: - 集中管理集团成员
+// MARK: - 集中管理品牌成员
 
 

@@ -1,17 +1,17 @@
 // 外观偏好：只剩信息密度（舒适 / 紧凑），按这台电脑记住，不进数据文件夹。
-// 5.1 起只有一种界面风格；集团色只出现在徽章描边和小圆点上，卡片与节点始终是白底。
+// 5.1 起只有一种界面风格；品牌色只出现在徽章描边和小圆点上，卡片与节点始终是白底。
 
 import type React from "react";
 import { useSyncExternalStore } from "react";
 
 export const isNarrowWindow = () => window.innerWidth < 1100;
 
-/** 法域徽章：用集团色描一圈细边，底色不变。 */
+/** 法域徽章：用品牌色描一圈细边，底色不变。 */
 export function groupRing(color: string | null | undefined): React.CSSProperties | undefined {
   return color ? ({ "--g": color } as React.CSSProperties) : undefined;
 }
 
-/** 公司所属集团的徽章描边。共用公司或未分组返回 undefined。 */
+/** 公司所属品牌的徽章描边。共用公司或未分组返回 undefined。 */
 export function companyTint(store: { brandOf: (id: string) => any; brandColor: (g?: any) => string }, companyID: string): React.CSSProperties | undefined {
   const g = store.brandOf(companyID);
   return g ? groupRing(store.brandColor(g)) : undefined;

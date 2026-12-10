@@ -1,13 +1,15 @@
+import * as D from "../domain/day";
 // 人员与中介：人员页签（任职、持股、代持、个人文件；新建、编辑、合并、删除）和中介页签。
 
 import { companyTint } from "../ui/uistyle";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { type Appointment, type Person, isActiveOn, newPerson, ref, sameRef } from "../domain/models";
-import { percentLabel, portfolio } from "../domain/engine";
+import { indirectPortfolio, percentLabel } from "../domain/engine";
 import { useApp } from "../state/hooks";
 import { platform } from "../platform/platform";
 import { Icon } from "../ui/Icon";
-import { hasActiveModal, Avatar, Button, Card, CountBadge, EmptyStateView, FieldRow, FormGroup, JurisdictionBadge, ListField, Metrics, Modal, Pill, SelectField, SheetScaffold, TextField, PageHeader, Tabs } from "../ui/kit";
+import { ActionMenu, item, divider, hasActiveModal, Avatar, Button, Card, CountBadge, EmptyStateView, FieldRow, FormGroup, JurisdictionBadge, ListField, Metrics, Modal, Pill, SelectField, SheetScaffold, TextField, PageHeader, Tabs } from "../ui/kit";
+import { shortcutLabel } from "../ui/kit";
 import { AgentsView } from "./Agents";
 import { PersonFiles } from "./PersonFiles";
 import { ChangeRowMenu } from "./Companies";
@@ -45,7 +47,7 @@ export function PeopleView() {
   return (
     <div className="page people-page-shell"><div className="page-inner people-page">
       <PageHeader title="人员与中介" subtitle="谁在哪家公司任职、持股多少；哪家中介负责什么。">
-        {!agents && <Button kind="primary" icon="plus" onClick={() => setCreating(true)}>新建人员</Button>}
+        {!agents && <Button kind="primary" icon="plus" title={`新建人员（${shortcutLabel("N")}）`} onClick={() => setCreating(true)}>新建人员</Button>}
       </PageHeader>
       <Tabs<"p" | "a"> value={agents ? "a" : "p"} onChange={(v) => router.go(v === "a" ? "agents" : "people")}
         tabs={[["p", "人员", store.data.people.length], ["a", "中介", store.data.parties.length]]} />
@@ -54,11 +56,11 @@ export function PeopleView() {
           <Card flush className="people-list-card">
             <div className="people-list-head">
               <label className="search" title="搜索人员（Ctrl/⌘ F）"><Icon name="magnifyingglass" size={14} />
-                <input ref={search} className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索姓名或别名" /></label>
+                <input ref={search} className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索姓名或别名" title={`搜索（${shortcutLabel("F")}）`} /></label>
             </div>
             <div className="col scroll people-list-scroll">
               {list.map((p) => <PersonRow key={p.id} p={p} />)}
-              {!list.length && <span className="muted" style={{ padding: 16, textAlign: "center" }}>{q ? `没有找到“${query}”` : "还没有人员"}</span>}
+              {!list.length && <span className="muted u-padding-16px u-text-align-center">{q ? `没有找到“${query}”` : "还没有人员"}</span>}
             </div>
           </Card>
           <div className="col people-detail-scroll">
@@ -88,9 +90,9 @@ function PersonRow({ p }: { p: Person }) {
   const caption = [roles ? `任职 ${roles} 家` : null, held.length ? `持股 ${held.length} 家` : null, held.some((h) => h.isNominee) ? "名义股东" : null].filter(Boolean).join("，");
   const anchor = store.anchorCompanyName(p.id);
   return (
-    <button className={`v4-item ${on ? "on" : ""}`} onClick={() => router.set("selectedPersonID", p.id)} aria-current={on || undefined} style={{ flex: "none" }}>
+    <button className={`v4-item ${on ? "on" : ""} u-flex-none`} onClick={() => router.set("selectedPersonID", p.id)} aria-current={on || undefined}>
       <Avatar name={p.name} size={34} dashed={held.some((h) => h.isNominee)} />
-      <span className="col grow" style={{ gap: 1, minWidth: 0 }}>
+      <span className="col grow u-gap-1px u-min-width-0">
         <span className="t-row ellipsis">{p.name}</span>
         <span className="ellipsis t-meta muted">{anchor ? `${caption ? caption + "，" : ""}${anchor}` : "未关联"}</span>
       </span>
@@ -129,7 +131,7 @@ function NewPersonSheet({ onClose, onCreate }: { onClose: () => void; onCreate: 
 }
 
 const titlesOf = (roles: Appointment[]) => [...new Set(roles.map((r) => r.title))].join("、");
-const period = (from?: string, to?: string) => (from && to ? `${from} 至 ${to}` : from ? `${from} 起` : to ? `至 ${to}` : undefined);
+const period = (from?: string, to?: string) => (from && to ? `${D.list(from)} 至 ${D.list(to)}` : from ? `${D.list(from)} 起` : to ? `至 ${D.list(to)}` : undefined);
 const missingSentence = (names: string[]) => (names.length === 1 ? `没有${names[0]}。` : `没有${names.slice(0, -1).join("、")}和${names[names.length - 1]}。`);
 
 function PersonDetail({ person }: { person: Person }) {
@@ -142,48 +144,71 @@ function PersonDetail({ person }: { person: Person }) {
   const past = store.data.appointments.filter((a) => a.personID === person.id && !isActiveOn(a, today)).sort((a, b) => ((b.to ?? b.from ?? today) > (a.to ?? a.from ?? today) ? 1 : -1));
   const direct = store.data.holdings.filter((h) => sameRef(h.holder, r) && isActiveOn(h, today));
   const heldForMe = store.data.holdings.filter((h) => h.isNominee && sameRef(h.beneficialOwner, r) && isActiveOn(h, today));
-  const owned = portfolio(r, store.data.companies, store.data.holdings, today);
+  const owned = indirectPortfolio(r, store.data.companies, store.data.holdings, today); // rc.8（P1-4）：只列经其他公司持有的部分
   const byCompany = new Map<string, Appointment[]>();
   for (const a of current) byCompany.set(a.companyID, [...(byCompany.get(a.companyID) ?? []), a]);
   const companyIDs = [...byCompany.keys()].sort((a, b) => store.nameOf(ref("company", a)).localeCompare(store.nameOf(ref("company", b)), "zh"));
   const blockers = store.deletionBlockers(person.id);
   const missing = [companyIDs.length ? null : "现任职务", direct.length ? null : "直接持股", owned.length ? null : "穿透后持股", heldForMe.length ? null : "由他人代持记录", past.length ? null : "曾任职务"].filter(Boolean) as string[];
   const nominee = direct.some((h) => h.isNominee);
+  // beta.19 StickyHeader · Person：资料卡滚出右栏后，顶部浮起一张紧凑卡（头像 + 姓名 + 编辑），与公司页吸顶同一套样式
+  const headSentinel = useRef<HTMLDivElement>(null);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const el = headSentinel.current; if (!el) return;
+    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting && e.boundingClientRect.top < (e.rootBounds?.top ?? 0) + 1), { threshold: 0 });
+    io.observe(el); return () => io.disconnect();
+  }, [person.id]);
+  const stickyHost = useRef<HTMLDivElement>(null);
+  useEffect(() => { const el = stickyHost.current; if (!el) return; if (stuck) el.removeAttribute("inert"); else el.setAttribute("inert", ""); }, [stuck]);
   const twins = [person.name, ...person.aliases].flatMap((n) => store.possibleDuplicates(n, person.id)).filter((p, i, a) => a.findIndex((x) => x.id === p.id) === i);
   const section = (title: string, count: number, children: ReactNode) => (
     <Card title={<span className="row gap8"><h2 className="t-card">{title}</h2><CountBadge count={count} tone="neutral" /></span>}><div className="col">{children}</div></Card>
   );
   const line = (id: string, trailing: string, detail?: string, warn = false, numeric = false, extra?: ReactNode) => (
     <div key={id + trailing + (detail ?? "")} className="row gap12">
-      <button className="row gap10 hover-band grow" style={{ padding: "8px", margin: "0 -8px", borderRadius: "var(--r-row)", textAlign: "left", minWidth: 0 }} onClick={() => { router.companyTab = 0; router.openCompany(id); }}>
+      <button className="row gap10 hover-band grow u-padding-8px u-margin-0-8px u-border-radius-r-row u-text-align-left u-min-width-0" onClick={() => { router.companyTab = 0; router.openCompany(id); }}>
         <JurisdictionBadge code={store.company(id)?.jurisdiction ?? "?"} size={30} tint={companyTint(store, id)} />
-        <span className="col grow" style={{ gap: 1, minWidth: 0 }}>
-          <span className="ellipsis" style={{ fontSize: 13, fontWeight: 500 }}>{store.company(id)?.name ?? "未知公司"}</span>
-          {detail && <span className="num" style={{ fontSize: 12, color: warn ? "var(--amber-text)" : "var(--muted)" }}>{detail}</span>}
+        <span className="col grow u-gap-1px u-min-width-0">
+          <span className="ellipsis u-font-size-fs-body u-font-weight-fw-regular">{store.company(id)?.name ?? "未知公司"}</span>
+          {detail && <span className="num u-font-size-fs-small" style={{ color: warn ? "var(--amber-text)" : "var(--muted)" }}>{detail}</span>}
         </span>
         {/* 5.3.6：比例列固定 64 右对齐；职务列固定宽度左对齐，过长省略 */}
-        <span className={numeric ? "num" : "ellipsis"} title={numeric ? undefined : trailing} style={{ fontSize: 13, fontWeight: 600, flex: "none", width: numeric ? 64 : "clamp(80px, 30%, 180px)", textAlign: numeric ? "right" : "left" }}>{trailing}</span>
+        <span className={`${numeric ? "num" : "ellipsis"} u-font-size-fs-body u-font-weight-fw-strong u-flex-none`} title={numeric ? undefined : trailing} style={{ width: numeric ? 64 : "clamp(80px, 30%, 180px)", textAlign: numeric ? "right" : "left" }}>{trailing}</span>
       </button>
       {extra}
     </div>
   );
   return (
     <div className="col gap20 appear">
+      <div className={`person-sticky-host ${stuck ? "is-stuck" : ""}`} ref={stickyHost} aria-hidden={!stuck || undefined}>
+        <div className="person-sticky" role="region" aria-label={`${person.name}（固定页头）`}>
+          <Avatar name={person.name} size={28} dashed={nominee} />
+          <span className="t-sheet ellipsis grow">{person.name}</span>
+          {nominee && <Pill text="名义股东" kind="warn" />}
+          <Button size="small" onClick={() => setEditing(true)}>编辑</Button>
+        </div>
+      </div>
       <Card>
         <div className="col gap16">
           <div className="row gap16 wrap">
             <Avatar name={person.name} size={56} dashed={nominee} />
-            <div className="col gap6 grow" style={{ minWidth: 200 }}>
+            <div className="col gap6 grow u-min-width-200px">
               <h2 className="t-headline selectable">{person.name}</h2>
               {(person.aliases.length > 0 || nominee) && <div className="row gap6 wrap">{person.aliases.map((a) => <Pill key={a} text={a} />)}{nominee && <Pill text="名义股东" kind="warn" />}</div>}
               {person.notes && <span className="t-body muted">{person.notes}</span>}
             </div>
             <div className="row gap8">
-              <Button onClick={() => { void platform().copyText(store.personSummary(person)); store.showToast("人员摘要已复制。"); }}>复制摘要</Button>
               <Button onClick={() => setEditing(true)}>编辑</Button>
-              <Button title="把这个人合并到另一个人名下（重复录入时使用）" onClick={() => setMerging(true)}>合并到…</Button>
-              <Button title={blockers.length ? `不能删除：${blockers.join("，")}` : "删除这个人"} softDisabled={!!blockers.length} describedBy={blockers.length ? "why-del" : undefined}
-                onClick={() => { const next = store.data.people.find((p) => p.id !== person.id)?.id ?? null; store.deletePerson(person.id); router.set("selectedPersonID", next); }}>删除</Button>
+              <ActionMenu icon="ellipsis" ariaLabel="更多" align="end" showsChevron={false} entries={[
+                item("复制摘要", "doc.on.doc", () => { void platform().copyText(store.personSummary(person)); store.showToast("人员摘要已复制。"); }),
+                item("合并到另一个人…", "person.2", () => setMerging(true)),
+                divider,
+                item("删除", "trash", () => {
+                  if (blockers.length) { store.showToast(`不能删除：${blockers.join("，")}。先处理这些记录，或合并到另一个人。`); return; }
+                  const next = store.data.people.find((p) => p.id !== person.id)?.id ?? null; store.deletePerson(person.id); router.set("selectedPersonID", next);
+                }),
+              ]} />
             </div>
           </div>
           {twins.length > 0 && <div className="row gap12 amber-text">
@@ -193,23 +218,19 @@ function PersonDetail({ person }: { person: Person }) {
           {blockers.length > 0 && <span id="why-del" className="sr-only">不可删除：{blockers.join("，")}。先处理这些记录，或用“合并到…”并入另一个人。</span>}
         </div>
       </Card>
-      <Metrics stats={[
-        { label: "现任职务", value: companyIDs.length, unit: "家", icon: "briefcase" },
-        { label: "直接持股", value: direct.length, unit: "家", icon: "chart.pie" },
-        { label: "穿透后持有", value: owned.length, unit: "家", icon: "point.3.connected.trianglepath.dotted" },
-      ]} />
-      <PersonFiles person={person} />
+      <div ref={headSentinel} className="stick-sentinel person-head-sentinel" aria-hidden="true" />
         {companyIDs.length > 0 && section("现任职务", companyIDs.length, companyIDs.map((cid) => {
           const roles = byCompany.get(cid)!;
           const from = roles.map((x) => x.from).filter(Boolean).sort()[0];
-          return line(cid, titlesOf(roles), from ? `自 ${from}` : undefined, false, false, <ChangeRowMenu companyID={cid} appointmentID={roles[0].id} />);
+          return line(cid, titlesOf(roles), from ? `自 ${D.list(from)}` : undefined, false, false, <ChangeRowMenu companyID={cid} appointmentID={roles[0].id} />);
         }))}
         {direct.length > 0 && section("直接持股", direct.length, direct.map((h) => line(h.companyID, percentLabel(h.percent),
           h.isNominee ? `名义股东，代${h.beneficialOwner ? store.nameOf(h.beneficialOwner) : "他人"}持有` : undefined, h.isNominee, true, <ChangeRowMenu companyID={h.companyID} holdingID={h.id} />)))}
-        {owned.length > 0 && section("穿透后持有", owned.length, owned.map((x) => line(x.company.id, percentLabel(x.percent), x.viaNominee ? "含代持部分" : undefined, false, true)))}
+        {owned.length > 0 && section("间接持有（经其他公司）", owned.length, owned.map((x) => line(x.company.id, percentLabel(x.indirect), [x.direct > 0.0001 ? `合计（含直接）${percentLabel(x.total)}` : "", x.viaNominee ? "含代持部分" : ""].filter(Boolean).join(" · ") || undefined, false, true)))}
         {heldForMe.length > 0 && section("由他人代持", heldForMe.length, heldForMe.map((h) => line(h.companyID, percentLabel(h.percent), `由 ${store.nameOf(h.holder)} 代为持有`, true, true)))}
+      {/* beta.10：顺序＝现任职务 → 持股（直接、穿透、代持一组）→ 个人文件 → 曾任职务 */}
+      <PersonFiles person={person} />
         {past.length > 0 && section("曾任职务", past.length, past.map((a) => line(a.companyID, a.title, period(a.from, a.to))))}
-        {missing.length > 0 && <div className="t-body muted" style={{ padding: "0 4px" }}>{missingSentence(missing)}</div>}
       {editing && <EditPersonSheet person={person} onClose={() => setEditing(false)} />}
       {merging && <MergePersonSheet person={person} onClose={() => setMerging(false)} />}
     </div>
@@ -245,18 +266,18 @@ function MergePersonSheet({ person, onClose }: { person: Person; onClose: () => 
   const merge = () => { if (!target) return; onClose(); store.mergePerson(person.id, target); router.set("selectedPersonID", target); };
   return (
     <Modal onClose={onClose}>
-      <SheetScaffold title={`把“${person.name}”合并到…`} subtitle="任职、持股、代持关系、文件和集团顶层都会改到所选人员名下，然后删除这条重复记录。" width={540} onSubmit={merge}
+      <SheetScaffold title={`把“${person.name}”合并到…`} subtitle="任职、持股、代持关系、文件和品牌顶层都会改到所选人员名下，然后删除这条重复记录。" width={540} onSubmit={merge}
         trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" disabled={!target} onClick={merge}>合并</Button></>}>
-        <div className="col" style={{ gap: 18 }}>
+        <div className="col u-gap-18px">
           <FormGroup>
             <FieldRow label="合并到" hint={others.length ? "括号里是现任职务和持股，用来区分同名的人。" : "还没有其他人员可以合并。"}>
               <SelectField options={others.map((p) => [p.id, `${p.name}（${store.personHint(p.id)}）`] as [string, string])} value={target} onChange={setTarget} minWidth={260} />
             </FieldRow>
           </FormGroup>
           <div className="col gap8">
-            <span className="t-meta muted" style={{ fontWeight: 600, paddingLeft: 4 }}>合并后</span>
-            <div className="col gap6" style={{ padding: 12, borderRadius: "var(--r-control)", background: "var(--band)" }}>
-              {details.map((x) => <span key={x} className="row baseline gap8"><span style={{ width: 4, height: 4, borderRadius: 2, background: "var(--muted)", flex: "none", transform: "translateY(-2px)" }} />{x}</span>)}
+            <span className="t-meta muted u-font-weight-fw-strong u-padding-left-4px">合并后</span>
+            <div className="col gap6 u-padding-12px u-border-radius-r-control u-background-band">
+              {details.map((x) => <span key={x} className="row baseline gap8"><span className="u-width-4px u-height-4px u-border-radius-2px u-background-muted u-flex-none u-transform-translateY-2px" />{x}</span>)}
             </div>
           </div>
         </div>

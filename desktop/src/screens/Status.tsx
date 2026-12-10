@@ -15,15 +15,15 @@ export function statusOfArchive(s: ArchiveState): StatusView {
     case "expired": return { key: "expired", text: `已过期 ${s.days} 天`, icon: "calendar.badge.clock", cls: "bad", hint: "过了到期日，需要取得新版" };
     case "noDate": return { key: "noDate", text: "未填日期", icon: "calendar", cls: "quiet", hint: "签发或到期日还没填，填上后 Charter 才能判断有效期" };
     case "needsUpdate": return { key: "needsUpdate", text: "需更新", icon: "arrow.triangle.2.circlepath", cls: "warn-o", hint: "公司信息变了，文件内容可能已过时" };
-    case "fileMissing": return { key: "fileMissing", text: "源文件不可用", icon: "exclamationmark.triangle", cls: "bad", hint: "有记录，但数据文件夹里找不到文件：可能还没同步下来，或被移动、删除。可以重新定位或归档新版。" };
-    case "missing": return { key: "missing", text: "待取得", icon: "circle.dashed", cls: "miss", hint: "还没有这份材料" };
+    case "fileMissing": return { key: "fileMissing", text: "源文件不可用", icon: "exclamationmark.triangle", cls: "bad", hint: "找不到这份文件，可能还没同步或被移走。可以重新定位，或上传新版。" };
+    case "missing": return { key: "missing", text: "待取得", icon: "circle.dashed", cls: "miss", hint: "还没有这份文件" };
     case "marked":
       switch (s.mark) {
         case "notObtained": return { key: "missing", text: "待取得", icon: "circle.dashed", cls: "miss", hint: "标记为未取得" };
         case "unverified": return { key: "unverifiedMark", text: "待核对", icon: "questionmark.circle", cls: "miss", hint: "还不确定是否存在或是否需要" };
         case "notApplicable": return { key: "notApplicable", text: "不适用", icon: "minus.circle", cls: "quiet", hint: "这家公司不需要；不计入档案 x/y" };
-        case "external": return { key: "external", text: "外部保管", icon: "lock.circle", cls: "quiet", hint: "材料在中介或其他机构，本地没有副本；计入已有" };
-        case "restricted": return { key: "restricted", text: "权限受限", icon: "lock.circle", cls: "quiet", hint: "材料存在但没有权限取得；计入已有" };
+        case "external": return { key: "external", text: "外部保管", icon: "lock.circle", cls: "quiet", hint: "文件在中介或其他机构，本地没有副本；计入已有" };
+        case "restricted": return { key: "restricted", text: "权限受限", icon: "lock.circle", cls: "quiet", hint: "文件存在但没有权限取得；计入已有" };
       }
   }
 }
@@ -45,14 +45,14 @@ export function StatusTag({ s, showIcon = true }: { s: StatusView; showIcon?: bo
   return <span className={`st ${s.cls}${risk ? " risk-pill" : ""}`} data-status={s.key} title={s.hint}>{showIcon && s.icon && <Icon name={s.icon} size={risk ? 12 : 11} strokeWidth={2.4} />}{s.text}</span>;
 }
 
-/** 附加标签：已签署 / 待签署（类型要求签署时）、已核实（与原件核对过）。 */
+/** 附加标签：已签署 / 待签署（类型要求签署时）、已核对原件。 */
 export function ExtraTags({ d, t }: { d: Document; t?: DocumentType }) {
   return (
     <>
       {t?.requiresSignature && (d.signedOn
         ? <span className="st extra" title={`签署于 ${d.signedOn}`}><Icon name="pencil" size={10} />已签署</span>
         : <span className="st warn-o" title="这类文件需要签署，还没有记录签署日期"><Icon name="pencil" size={10} />待签署</span>)}
-      {d.verifiedOn && <span className="st extra" title={`${d.verifiedOn} 与原件核对过`}><Icon name="checkmark.seal" size={10} />已核实</span>}
+      {d.verifiedOn && <span className="st extra" title={`${d.verifiedOn} 与原件核对过`}><Icon name="checkmark.seal" size={10} />已核对原件</span>}
     </>
   );
 }

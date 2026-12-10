@@ -1,7 +1,7 @@
 // Charter 桌面端主进程（Electron）：窗口、文件读写（原子写入）、文件夹监听、同步状态、文字识别、系统字体。
 // 界面全部在前端（dist/）；这里只提供前端做不到的系统能力。与 Tauri 版 src-tauri/src/*.rs 一一对应。
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, protocol, net, nativeTheme, Menu, session } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, protocol, net, nativeTheme, Menu, session, safeStorage } = require("electron");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const os = require("node:os");
@@ -11,6 +11,7 @@ const { pathToFileURL } = require("node:url");
 const { SYNC_SCRIPT, OCR_SCRIPT } = require("./jxa.cjs");
 const { WIN_SCRIPT: CAL_WIN } = require("./calendar.cjs");
 const share = require("./share.cjs");
+const backupCrypto = require("./backupCrypto.cjs");
 
 const isMac = process.platform === "darwin";
 const isWin = process.platform === "win32";
@@ -99,6 +100,31 @@ handle("write_bytes", (p, data) => writeAtomic(p, Buffer.from(data)));
 handle("calendar_sync", (input) => calendarSync(input));
 // 5.3.3：流式写 ZIP（不压缩，带数据描述符）。逐个文件分块读、边写边算 CRC，内存只占一个分块。
 // entries: [{ name, path }] 或 [{ name, text }]；先写到 .partial，完成后改名。
+// beta.25：加密备份
+// 双击 .charter-backup：macOS 走 open-file，Windows 走命令行参数（首启或 second-instance）。界面加载后来取。
+const openBackups = [];
+const isBackupArg = (a) => typeof a === "string" && a.toLowerCase().endsWith(".charter-backup");
+function deliverBackup(file) {
+  openBackups.push(file);
+  const w = win();
+  if (w) { if (w.isMinimized()) w.restore(); w.focus(); w.webContents.send("charter:open-backup"); }
+}
+app.on("open-file", (e, file) => { if (isBackupArg(file)) { e.preventDefault(); deliverBackup(file); } });
+for (const a of process.argv.slice(1)) if (isBackupArg(a)) openBackups.push(a);
+handle("take_open_backups", () => openBackups.splice(0));
+handle("backup_encrypt", (src, dst, password) => backupCrypto.encryptFile(src, dst, password));
+handle("backup_decrypt", (src, dst, password) => backupCrypto.decryptFile(src, dst, password));
+// beta.31：自动备份的密码交给系统钥匙串（macOS 钥匙串 / Windows DPAPI）加密后存在用户数据目录
+const secretFile = (key) => path.join(app.getPath("userData"), `secret-${String(key).replace(/[^a-z0-9-]/gi, "")}.bin`);
+handle("secret_set", async (key, value) => {
+  if (value == null) { await fsp.rm(secretFile(key), { force: true }); return; }
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("这台电脑的系统钥匙串不可用，无法保存密码");
+  await writeAtomic(secretFile(key), safeStorage.encryptString(String(value)));
+});
+handle("secret_get", async (key) => {
+  try { return safeStorage.decryptString(await fsp.readFile(secretFile(key))); } catch { return null; }
+});
+handle("backup_is_encrypted", (file) => backupCrypto.isEncrypted(file));
 handle("zip_files", async (target, entries) => {
   const zlib = require("node:zlib");
   const tmp = target + ".partial";
@@ -483,4 +509,4 @@ app.whenReady().then(async () => {
 app.on("window-all-closed", () => { if (!isMac) app.quit(); });
 // 只允许一个实例（Windows 双击安装包或快捷方式时回到已打开的窗口）
 if (!app.requestSingleInstanceLock()) app.quit();
-else app.on("second-instance", () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
+else app.on("second-instance", (_e, argv) => { const f = (argv || []).find(isBackupArg); if (f) { deliverBackup(f); return; } if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });

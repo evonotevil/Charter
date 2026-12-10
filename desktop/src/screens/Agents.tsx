@@ -9,6 +9,7 @@ import * as D from "../domain/day";
 import { type Contact, type Party, contactsOf, newContact, newParty } from "../domain/models";
 import { Icon } from "../ui/Icon";
 import { Button, Card, EmptyStateView } from "../ui/kit";
+import { badgeText } from "../ui/kit";
 import { leftText } from "./InfoCard";
 
 export function AgentsView() {
@@ -38,10 +39,10 @@ export function AgentsView() {
             const on = p.id === sel.id;
             return (
               <button key={p.id} className={`v4-item ${on ? "on" : ""}`} onClick={() => router.set("selectedAgentID", p.id)}>
-                <span className="v4-av">{[...p.name][0]}</span>
-                <span className="col grow" style={{ minWidth: 0 }}>
-                  <span className="ellipsis" style={{ fontWeight: 700 }}>{p.name}</span>
-                  <span className="ellipsis t-meta muted">{contactsOf(p).length} 位对接人 · {openFor(p).length} 项事项 · {companiesOf(p).length} 家公司</span>
+                <span className="v4-av agent-av">{[...p.name][0]}</span>
+                <span className="col grow u-min-width-0">
+                  <span className="ellipsis u-font-weight-fw-strong">{p.name}</span>
+                  <span className="ellipsis t-meta muted">负责 {openFor(p).length} 件申报，{companiesOf(p).length} 家公司</span>
                 </span>
               </button>
             );
@@ -67,25 +68,25 @@ function AgentDetail({ p }: { p: Party }) {
   const dues = openFor(p).sort((a, b) => (a.due < b.due ? -1 : 1));
   const contactMotion = useListMotion(contacts.map((c) => c.id));
   return (
-    <section className="card grow appear people-detail-scroll" style={{ gap: 22 }}>
+    <section className="card grow appear people-detail-scroll u-gap-22px">
       <div className="row gap12">
-        <InlineText value={p.name} onCommit={(v) => v.trim() && save((x) => { x.name = v.trim(); })} style={{ font: "900 23px var(--display)" }} label="中介名称" />
+        <InlineText className="u-font-900-23px-display" value={p.name} onCommit={(v) => v.trim() && save((x) => { x.name = v.trim(); })} label="中介名称" />
         <span className="spacer" />
         <Button kind="quiet" icon="trash" ariaLabel="删除中介" onClick={() => store.deleteParty(p)} />
       </div>
       <InlineText value={p.notes} placeholder="负责什么，例如：香港 · 公司秘书、周年申报" onCommit={(v) => save((x) => { x.notes = v; })} label="说明" className="muted" />
       <div className="col gap10">
-        <div className="row" style={{ justifyContent: "space-between" }}>
+        <div className="row u-justify-content-space-between">
           <h3 className="t-card">对接人</h3>
           <Button size="small" kind="quiet" icon="plus" onClick={() => setContacts([...contacts, newContact()])}>添加对接人</Button>
         </div>
-        <div style={{ position: "relative", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
+        <div className="u-position-relative u-display-grid u-grid-template-columns-repeat-auto-fill-minmax-260px-1fr u-gap-10px">
           {contacts.map((c, i) => (
             <div key={c.id} ref={contactMotion.rowRef(c.id)} className={`v4-contact ${contactMotion.isNew(c.id) ? "cp-new" : ""}`}>
               <div className="row gap6">
-                <InlineText value={c.name} placeholder="姓名" label="姓名" style={{ fontWeight: 600 }} onCommit={(v) => setContacts(contacts.map((x, j) => (j === i ? { ...x, name: v } : x)))} />
+                <InlineText className="u-font-weight-fw-strong" value={c.name} placeholder="姓名" label="姓名" onCommit={(v) => setContacts(contacts.map((x, j) => (j === i ? { ...x, name: v } : x)))} />
                 {i === 0 ? <span className="pill valid">主对接</span>
-                  : <button className="link t-meta muted" style={{ whiteSpace: "nowrap" }} onClick={() => setContacts([c, ...contacts.filter((_, j) => j !== i)])}>设为主对接</button>}
+                  : <button className="link t-meta muted u-white-space-nowrap" onClick={() => setContacts([c, ...contacts.filter((_, j) => j !== i)])}>设为主对接</button>}
                 <span className="spacer" />
                 <button className="v4-x" aria-label="删除对接人" onClick={() => setContacts(contacts.filter((_, j) => j !== i))}><Icon name="xmark" size={10} /></button>
               </div>
@@ -102,28 +103,28 @@ function AgentDetail({ p }: { p: Party }) {
         {companies.length ? <div className="col gap4">{companies.map((c) => {
           const n = dues.filter((o) => o.company.id === c.id).length;
           return <button key={c.id} className="v4-item" onClick={() => router.openCompany(c.id)}>
-            <span className="v4-code" style={companyTint(store, c.id)} aria-hidden>{c.jurisdiction}</span>
-            <span className="col grow" style={{ minWidth: 0 }}>
-              <span className="ellipsis" style={{ fontWeight: 600 }}>{c.name}</span>
+            <span className="v4-code" style={companyTint(store, c.id)} aria-hidden>{badgeText(c.jurisdiction)}</span>
+            <span className="col grow u-min-width-0">
+              <span className="ellipsis u-font-weight-fw-strong">{c.name}</span>
               <span className="ellipsis muted t-meta">{store.jurisdictionName(c.jurisdiction)}</span>
             </span>
-            <span className={`pill ${n ? "neutral" : "valid"}`}>{n ? `${n} 项待办` : "没有待办"}</span>
+            <span className={`pill ${n ? "neutral" : "valid"}`}>{n ? `${n} 件申报` : "没有待办申报"}</span>
           </button>;
         })}</div> : <span className="muted">还没有公司把它设为默认中介。在公司页或新建公司时可以指定。</span>}
       </div>
       <div className="col gap4">
-        <h3 className="t-card" style={{ marginBottom: 6 }}>负责的事项</h3>
+        <h3 className="t-card u-margin-bottom-6px">负责的事项</h3>
         {dues.length ? dues.map((o) => (
           <button key={o.key} className="v4-item tk" onClick={() => router.openDue(o.key)}>
             <TicketStub due={o.due} today={store.today} />
-            <span className="v4-code" style={companyTint(store, o.company.id)}>{o.company.jurisdiction}</span>
-            <span className="col grow" style={{ minWidth: 0 }}>
-              <span className="ellipsis" style={{ fontWeight: 600 }}>{o.company.name}</span>
+            <span className="v4-code" style={companyTint(store, o.company.id)}>{badgeText(o.company.jurisdiction)}</span>
+            <span className="col grow u-min-width-0">
+              <span className="ellipsis u-font-weight-fw-strong">{o.company.name}</span>
               <span className="ellipsis muted t-meta">{o.rule.name} · {D.long(o.due)}</span>
             </span>
             <span className={`pill ${D.daysBetween(store.today, o.due) < 0 ? "bad" : D.daysBetween(store.today, o.due) <= 30 ? "warn" : "neutral"}`}>{leftText(D.daysBetween(store.today, o.due))}</span>
           </button>
-        )) : <span className="muted">暂无未完成事项。</span>}
+        )) : <span className="muted">没有未完成的事项。</span>}
       </div>
     </section>
   );
@@ -139,6 +140,14 @@ export function InlineText({ value, onCommit, placeholder, label, style, classNa
   const ta = useRef<HTMLTextAreaElement>(null);
   useEffect(() => setV(value), [value]);
   useLayoutEffect(() => { const el = ta.current; if (el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; } }, [v, wrap]);
+  // beta.16：宽度变化（窗口缩放、侧栏收起、吸顶、字号）也要重新撑高，否则换行后末尾被裁掉
+  useEffect(() => {
+    const el = ta.current; if (!el) return;
+    let w = el.clientWidth;
+    const ro = new ResizeObserver(() => { if (el.clientWidth === w) return; w = el.clientWidth; el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [wrap]);
   const keys = (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLElement).blur(); }
     if (e.key === "Escape") { e.stopPropagation(); setV(value); setTimeout(() => (e.target as HTMLElement).blur()); }

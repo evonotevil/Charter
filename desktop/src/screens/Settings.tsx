@@ -1,6 +1,7 @@
-// 设置（Charter 4）：居中浮层。常规（数据与同步、提醒）/ 公司资料（集团、档案清单、文件包用途）/ 到期规则（合规规则）/ 高级（备份与恢复）。
+// 设置（Charter 4）：居中浮层。常规（数据与同步、提醒）/ 公司资料（品牌、档案清单、文件包用途）/ 到期规则（合规规则）/ 高级（备份与恢复）。
 
 import { AboutSettings } from "./About";
+import { MailTemplateSettings } from "./MailTemplates";
 import { safeName } from "../domain/folder";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as D from "../domain/day";
@@ -12,7 +13,10 @@ import { useApp } from "../state/hooks";
 import { type SettingsPane, settingsGroups, settingsPaneTitle, settingsPaneSymbol } from "../state/router";
 import { syncDetail, syncNeedsAttention, syncTitle } from "../state/sync";
 import { type ConfigBundle, applyConfig, configImportDiff, exportConfig, readConfig } from "../state/actions";
-import { type OpenedBackup, exportBackup, readBackup, restoreBackup } from "../services/backup";
+import { type OpenedBackup, BackupPasswordError, readBackup } from "../services/backup";
+import { AutoBackupGroup, RestorePreviewSheet } from "./BackupSheets";
+import { ExportBackupSheet, UnlockBackupSheet } from "./BackupSheets";
+import { onOpenBackup, takeOpenBackup } from "../services/openBackup";
 import { installSampleData } from "../state/sample";
 import { ShareCard } from "./Share";
 import { nonArchiveTypeIDs } from "../state/store";
@@ -22,7 +26,8 @@ import { autoSyncOn, autoSyncPref, autoSyncStatus, autoSyncSupported, describeEr
 import { writeCalendarFile } from "../services/packets";
 import { useChildMotion } from "../ui/motion";
 import { companyTint, groupRing, setDensity, useDensity } from "../ui/uistyle";
-import { Avatar, Banner, Card, PageHeader, Button, Segmented, Checkbox, ConfirmSheet, EmptyStateView, FieldRow, FormGroup, ListField, Modal, Pill, Popover, RadioGroup, SelectField, SheetScaffold, Switch, TextField, Note } from "../ui/kit";
+import { Avatar, Banner, Card, PageHeader, Button, Segmented, tabPanelProps, Checkbox, ConfirmSheet, EmptyStateView, FieldRow, FormGroup, ListField, Modal, Pill, Popover, RadioGroup, SelectField, SheetScaffold, Switch, TextField, Note } from "../ui/kit";
+import { badgeText, JurisdictionBadge, ActionMenu, item, divider, header } from "../ui/kit";
 import { ScheduleEditor } from "./common";
 import { ArchiveItemFields, type ItemDraft, newItemDraft } from "./Companies";
 import { PurposeEditor } from "./Packet";
@@ -34,10 +39,10 @@ import "./reminders559.css";
 
 export function SettingsView() {
   const { router } = useApp();
-  const pane: SettingsPane = router.settingsPane === "sync" ? "reminders" : router.settingsPane;
+  const pane: SettingsPane = router.settingsPane === "sync" ? "reminders" : router.settingsPane === "rules" ? "archiveItems" : router.settingsPane;
   return (
     <div className="page settings-page-557"><div className="page-inner">
-      <PageHeader title="设置" subtitle="提醒、外观、集团、档案清单、规则和备份。" />
+      <PageHeader title="设置" />
       <div className="settings">
         <nav className="settings-nav" aria-label="设置分类">
           {settingsGroups().map((g) => (
@@ -49,8 +54,8 @@ export function SettingsView() {
             </div>
           ))}
         </nav>
-        <div className={`col ${pane === "groups" || pane === "archiveItems" || pane === "rules" ? "settings-pane-fixed-557" : "settings-pane-scroll-557"}`} style={{ minWidth: 0 }} key={pane}>
-          {pane === "about" ? <AboutSettings /> : pane === "appearance" ? <AppearanceSettings /> : pane === "scope" ? <ScopeSettings /> : pane === "privacy" ? <PrivacySettings /> : pane === "groups" ? <GroupsSettings /> : pane === "archiveItems" ? <ArchiveItemsSettings /> : pane === "purposes" ? <PacketSettings /> : pane === "rules" ? <RulesSettings /> : <GeneralSettings pane={pane} />}
+        <div className={`col ${pane === "groups" || pane === "archiveItems" ? "settings-pane-fixed-557" : "settings-pane-scroll-557"} u-min-width-0`} key={pane}>
+          {pane === "about" ? <AboutSettings /> : pane === "appearance" ? <AppearanceSettings /> : pane === "scope" ? <ScopeSettings /> : pane === "privacy" ? <PrivacySettings /> : pane === "groups" ? <GroupsSettings /> : pane === "archiveItems" ? <ArchiveItemsSettings /> : pane === "purposes" ? <PacketSettings /> : pane === "mailTemplates" ? <MailTemplateSettings /> : <GeneralSettings pane={pane} />}
         </div>
       </div>
     </div></div>
@@ -74,36 +79,20 @@ export function SyncView() {
   };
   return (
     <div className="page"><div className="page-inner">
-      <PageHeader crumb="工作区" title="设备与同步" subtitle="这台电脑是不是最新的，档案存在哪里。" />
-      <Banner tone={warn ? "warn" : "ok"} icon={cloud ? "icloud" : "desktopcomputer"} title={cloud ? syncTitle(s) : "档案只保存在这台电脑上"}
-        actions={cloud ? <Button onClick={() => void sync.refresh()}>立即检查</Button> : undefined}>{syncDetail(s)}</Banner>
-      <div className="sync-grid-557">
-        <ShareCard>
-          <div className="pref data-folder-557">
-            <div className="device grow">
-              <span className="ic"><Icon name="folder" size={22} /></span>
-              <div className="col grow" style={{ minWidth: 0, gap: 2 }}>
-                <span className="t-row">数据文件夹</span>
-                <span className="t-row">{root.split(/[\\/]/).filter(Boolean).pop()}</span>
-                <span className="t-meta muted mono selectable" style={{ overflowWrap: "anywhere" }}>{root}</span>
-              </div>
-            </div>
-            <div className="row gap8 wrap data-folder-actions-557">
-              <Button size="small" onClick={() => void p.openPath(root)}>{finder}</Button>
-              <Button size="small" onClick={() => setConfirmFolder(true)}>更换文件夹…</Button>
-            </div>
-          </div>
-        </ShareCard>
-        <Card title="这台电脑">
-            <div className="device">
-              <span className="ic blue"><Icon name={p.os === "mac" ? "laptopcomputer" : "desktopcomputer"} size={22} /></span>
-              <div className="col grow" style={{ minWidth: 0, gap: 4 }}>
-                <span className="row gap8"><span className="t-row">{store.deviceName}</span><span className="pill info">本机</span>{store.isPrimaryDevice && <span className="pill ok">发提醒的电脑</span>}</span>
-                <span className="t-meta muted">{store.isPrimaryDevice ? "到期提醒由这台电脑发出。" : `到期提醒由“${store.data.settings.primaryDeviceName ?? "另一台电脑"}”发出。`}</span>
-              </div>
-            </div>
-        </Card>
+      <PageHeader title="设备与同步" />
+      {/* beta.13：同步状态做成横幅——正常浅绿，需要处理时琥珀；本机模式灰色 */}
+      <div className={`sync-hero ${warn ? "warn" : cloud ? "ok" : "local"}`} role="status">
+        <span className="sync-hero-badge" aria-hidden="true"><Icon name={warn ? "exclamationmark" : cloud ? "checkmark" : "desktopcomputer"} size={20} strokeWidth={3} /></span>
+        <span className="col grow u-min-width-0 u-gap-2px"><b className="sync-hero-title">{cloud || warn ? syncTitle(s) : "仅本机使用"}</b><span className="t-meta muted">{cloud || warn ? syncDetail(s) : "档案只保存在这台电脑上。需要多台电脑共用时，把数据文件夹放进 iCloud 云盘或 OneDrive。"}</span></span>
+        {cloud && <Button size="small" onClick={() => void sync.refresh()}>立即检查</Button>}
       </div>
+      <SGroup>
+        <SRow title="数据文件夹" detail={<span className="mono selectable u-overflow-wrap-anywhere">{root}</span>}>
+          <Button size="small" onClick={() => void p.openPath(root)}>{finder}</Button>
+          <Button size="small" onClick={() => setConfirmFolder(true)}>更换文件夹…</Button>
+        </SRow>
+        <SRow title={store.deviceName} detail={store.isPrimaryDevice ? "这台电脑，负责发出到期提醒。" : `这台电脑。到期提醒由“${store.data.settings.primaryDeviceName ?? "另一台电脑"}”发出。`} />
+      </SGroup>
       {confirmFolder && <ConfirmSheet title="更换数据文件夹？" message="Charter 会改用新文件夹里的档案；当前文件夹的内容原样保留，不会移动或删除。" confirmTitle="选择文件夹…" onClose={() => setConfirmFolder(false)} onConfirm={() => void chooseFolder()} />}
     </div></div>
   );
@@ -114,7 +103,7 @@ export function SyncView() {
 export function PaneHeader({ title, detail, children }: { title: string; detail?: string; children?: ReactNode }) {
   return (
     <div className="row start gap12">
-      <div className="col grow" style={{ gap: 4, minWidth: 0 }}>
+      <div className="col grow u-gap-4px u-min-width-0">
         <h2 className="t-title ellipsis">{title}</h2>
         {detail && <span className="t-meta muted">{detail}</span>}
       </div>
@@ -125,30 +114,30 @@ export function PaneHeader({ title, detail, children }: { title: string; detail?
 
 export function SGroup({ children, footer, scope }: { children: ReactNode; footer?: ReactNode; scope?: string }) {
   const box = useChildMotion<HTMLDivElement>(scope);
-  return <div className="col gap8"><div ref={box} className="s4-card" style={{ position: "relative" }}>{children}</div>{footer && <span className="t-meta muted" style={{ padding: "0 4px" }}>{footer}</span>}</div>;
+  return <div className="col gap8"><div ref={box} className="s4-card u-position-relative">{children}</div>{footer && <span className="t-meta muted u-padding-0-4px">{footer}</span>}</div>;
 }
 
 export function SRow({ title, detail, children, danger }: { title: ReactNode; detail?: ReactNode; children?: ReactNode; danger?: boolean }) {
   return (
     <div className="s4-row">
-      <span className="col" style={{ gap: 3, flex: "1 1 160px", minWidth: 96 }}>
-        <span style={{ fontSize: 15, fontWeight: 600, color: danger ? "var(--danger)" : undefined }}>{title}</span>
+      <span className="col u-gap-3px u-flex-1-1-160px u-min-width-96px">
+        <span className="u-font-size-fs-subtitle u-font-weight-fw-strong" style={{ color: danger ? "var(--danger)" : undefined }}>{title}</span>
         {detail && <span className="t-meta muted">{detail}</span>}
       </span>
-      {children && <span className="row gap8" style={{ flex: "0 1 auto", minWidth: 0, flexWrap: "wrap", justifyContent: "flex-end" }}>{children}</span>}
+      {children && <span className="row gap8 u-flex-0-1-auto u-min-width-0 u-flex-wrap-wrap u-justify-content-flex-end">{children}</span>}
     </div>
   );
 }
 
 export const Scroll = ({ children }: { children: ReactNode; max?: number }) => (
-  <div className="col" style={{ gap: 20 }}>{children}</div>
+  <div className="col u-gap-20px">{children}</div>
 );
 
 /** 列表 + 详情：左列表 250px，右详情；两栏等高，各自内部滚动。 */
 function Split({ header, list, detail, scope }: { header: ReactNode; list: ReactNode; detail: ReactNode; scope?: string }) {
   const box = useChildMotion<HTMLDivElement>(scope);
   return (
-    <div className="col settings-split-wrap" style={{ gap: 20 }}>
+    <div className="col settings-split-wrap u-gap-20px">
       {header}
       <div className="settings-split">
         <div ref={box} className="s4-card scroll settings-split-list">{list}</div>
@@ -162,9 +151,9 @@ function ListItem({ mid, on, onClick, lead, title, sub, trailing }: { mid?: stri
   return (
     <button data-mid={mid} className={`s4-item ${on ? "on" : ""}`} onClick={onClick} aria-current={on || undefined}>
       {lead}
-      <span className="col grow" style={{ minWidth: 0, gap: 1 }}>
-        <span className="ellipsis" style={{ fontSize: 13, fontWeight: 600 }}>{title}</span>
-        {sub && <span className="ellipsis" style={{ fontSize: 12, opacity: on ? 0.7 : 1, color: on ? undefined : "var(--muted)" }}>{sub}</span>}
+      <span className="col grow u-min-width-0 u-gap-1px">
+        <span className="ellipsis u-font-size-fs-body u-font-weight-fw-strong">{title}</span>
+        {sub && <span className="ellipsis u-font-size-fs-small" style={{ opacity: on ? 0.7 : 1, color: on ? undefined : "var(--muted)" }}>{sub}</span>}
       </span>
       {trailing}
     </button>
@@ -272,9 +261,10 @@ function GeneralSettings({ pane }: { pane: SettingsPane }) {
   const [confirmSample, setConfirmSample] = useState(false);
   const [restoring, setRestoring] = useState<DataSnapshot | null>(null);
   const [pendingConfig, setPendingConfig] = useState<{ bundle: ConfigBundle; fileName: string } | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [unlocking, setUnlocking] = useState<string | null>(null);
   const [pendingBackup, setPendingBackup] = useState<{ opened: OpenedBackup; fileName: string } | null>(null);
   const [confirmFolder, setConfirmFolder] = useState(false);
-  const [backupBusy, setBackupBusy] = useState(false);
   const [newDay, setNewDay] = useState("");
   const [editingReminderDays, setEditingReminderDays] = useState(false);
   const [draftReminderDays, setDraftReminderDays] = useState<number[]>([]);
@@ -285,6 +275,18 @@ function GeneralSettings({ pane }: { pane: SettingsPane }) {
   const [showReminderMore, setShowReminderMore] = useState(false);
   const calendarSync = useCalendarAutoSyncController();
   useEffect(() => { if (pane === "backup") void store.refreshSnapshots(); }, [pane]);
+  // beta.25：双击打开的备份——加密的先输密码，不加密的直接进恢复确认
+  useEffect(() => {
+    if (pane !== "backup") return;
+    const open = async (f: string) => {
+      takeOpenBackup();
+      const fileName = f.split(/[\\/]/).pop()!;
+      try { setPendingBackup({ opened: await readBackup(f), fileName }); }
+      catch (e) { if (e instanceof BackupPasswordError) setUnlocking(f); else store.setError(e instanceof Error ? e.message : String(e)); }
+    };
+    const first = takeOpenBackup(); if (first) void open(first);
+    return onOpenBackup((f) => void open(f));
+  }, [pane]);
   const p = platform();
   const root = store.folder.root;
   const s = sync.state;
@@ -334,9 +336,9 @@ function GeneralSettings({ pane }: { pane: SettingsPane }) {
                 <span key={d} className="v4-chip num">{d} 天{draftReminderDays.length > 1 &&
                   <button className="reminder-day-remove-559" aria-label={`移除 ${d} 天`} onClick={() => { setDraftReminderDays((days) => days.filter((day) => day !== d)); setReminderDayError(""); }}><Icon name="xmark" size={8} /></button>}</span>
               ))}
-              <input ref={reminderDayInput} className="field num" inputMode="numeric" value={newDay} onChange={(e) => { setNewDay(e.target.value); setReminderDayError(""); }} onKeyDown={(e) => {
+              <input ref={reminderDayInput} className="field num u-width-64px u-height-34px" inputMode="numeric" value={newDay} onChange={(e) => { setNewDay(e.target.value); setReminderDayError(""); }} onKeyDown={(e) => {
                 if (e.key === "Enter") { e.preventDefault(); addDay(); }
-              }} placeholder="天数" aria-label="添加提醒天数" aria-invalid={!!reminderDayError} aria-describedby={reminderDayError ? "reminder-day-error-559" : undefined} style={{ width: 64, height: 34 }} />
+              }} placeholder="天数" aria-label="添加提醒天数" aria-invalid={!!reminderDayError} aria-describedby={reminderDayError ? "reminder-day-error-559" : undefined} />
               <Button size="small" onClick={closeReminderDaysEditor}>取消</Button>
               <Button size="small" kind="primary" onClick={() => {
                 let next = draftReminderDays;
@@ -371,7 +373,7 @@ function GeneralSettings({ pane }: { pane: SettingsPane }) {
           <div className="reminder-more-559">
             <Button kind="quiet" size="small" ariaExpanded={showReminderMore} ariaControls="reminder-more-options-559" onClick={() => setShowReminderMore((shown) => !shown)}>{showReminderMore ? "收起" : "更多"}<Icon name={showReminderMore ? "chevron.up" : "chevron.down"} size={11} /></Button>
           </div>
-          {showReminderMore && <div id="reminder-more-options-559"><SGroup footer="这是给其他设备和不支持直接同步的日历应用使用的兼容方式。已开启系统日历同步时，这台电脑无需再订阅。">
+          {showReminderMore && <div id="reminder-more-options-559"><SGroup footer="给其他设备或不能直接同步的日历用。本机已同步就不用订阅。">
           <SRow title="日历订阅文件（.ics）" detail="生成一份可订阅的日历文件。打开文件夹后，用你的日历应用订阅它。">
             <Button size="small" onClick={async () => {
               try {
@@ -397,25 +399,21 @@ function GeneralSettings({ pane }: { pane: SettingsPane }) {
         {store.unsaved.size > 0 && <Note tone="warn" action={<Button size="small" onClick={() => void store.retrySave()}>重试保存</Button>}>
           有修改还没保存到数据文件夹（{store.unsavedLabels.join("、")}）。先重试保存，成功后才能导出备份或更换数据文件夹。</Note>}
         <SGroup>
-          <SRow title="导出备份" detail="把公司、集团、人员、中介、事项和归档的 PDF 打包成一个 ZIP，可在另一台电脑上恢复。">
-            <Button size="small" kind="primary" disabled={store.isLoading || store.loadFailed || backupBusy} onClick={async () => {
-              const t = await p.saveDialog({ defaultName: `Charter 备份 ${store.today}.zip`, extensions: ["zip"], title: "导出备份" });
-              if (!t) return;
-              setBackupBusy(true);
-              try { const i = await exportBackup(store, t); store.showToast(`备份已导出：${i.companies} 家公司、${i.groups} 个集团、${i.files} 个归档文件。`, () => void p.reveal(t), finder); }
-              catch (e) { store.setError(`导出备份失败：${e instanceof Error ? e.message : String(e)}。`); }
-              finally { setBackupBusy(false); }
-            }}>{backupBusy ? "正在导出…" : "导出备份…"}</Button>
+          <SRow title="导出备份" detail="把公司、品牌、人员、中介、事项和归档的 PDF 打包成一个加密文件，可在另一台电脑上用密码恢复。">
+            <Button size="small" kind="primary" icon="lock" disabled={store.isLoading || store.loadFailed || store.unsaved.size > 0} onClick={() => setExporting(true)}>导出备份…</Button>
           </SRow>
           <SRow title="从备份恢复" detail="用备份替换当前全部档案。恢复前会先给当前状态做快照。">
-            <Button size="small" disabled={store.isLoading || store.isImporting || backupBusy} onClick={async () => {
-              const f = (await p.pickFiles({ multiple: false, extensions: ["zip"], title: "选择备份" }))[0];
+            <Button size="small" disabled={store.isLoading || store.isImporting} onClick={async () => {
+              const f = (await p.pickFiles({ multiple: false, extensions: ["charter-backup", "zip"], title: "选择备份" }))[0];
               if (!f) return;
-              try { setPendingBackup({ opened: await readBackup(f), fileName: f.split(/[\\/]/).pop()! }); } catch (e) { store.setError((e instanceof Error ? e.message : String(e))); }
+              const fileName = f.split(/[\\/]/).pop()!;
+              try { setPendingBackup({ opened: await readBackup(f), fileName }); }
+              catch (e) { if (e instanceof BackupPasswordError) setUnlocking(f); else store.setError((e instanceof Error ? e.message : String(e))); }
             }}>选择备份…</Button>
           </SRow>
         </SGroup>
-        <SGroup footer="配置只含提醒设置和模板库（法域、档案条目、规则、文件包用途），不含公司和文件。">
+        <AutoBackupGroup />
+        <SGroup footer="配置只含提醒设置和模板库（法域、常备文件、申报规则、文件包模板），不含公司和文件。">
           <SRow title="导出配置" detail="让另一套数据沿用同样的规则和清单。">
             <Button size="small" onClick={async () => { const t = await p.saveDialog({ defaultName: `Charter 配置 ${store.today}.json`, extensions: ["json"], title: "导出" }); if (t) await exportConfig(store, t); }}>导出…</Button>
           </SRow>
@@ -433,14 +431,14 @@ function GeneralSettings({ pane }: { pane: SettingsPane }) {
             <Button size="small" disabled={store.isLoading || store.loadFailed} onClick={() => void store.backUpNow()}>立即保存</Button>
           </SRow>
           {store.snapshots.slice(0, 5).map((x) => (
-            <SRow key={x.id} title={<span className="num" style={{ fontWeight: 500 }}>{snapshotTitle(x.date)}</span>} detail={[x.reason, ...counts(x)].join(" · ")}>
+            <SRow key={x.id} title={<span className="num u-font-weight-fw-regular">{snapshotTitle(x.date)}</span>} detail={[x.reason, ...counts(x)].join(" · ")}>
               <Button size="small" kind="quiet" disabled={store.isLoading || store.isImporting} onClick={() => setRestoring(x)}>恢复…</Button>
             </SRow>
           ))}
         </SGroup>
         <SGroup>
-          <SRow title="载入示例数据" detail="一套虚构的远澜、明岸集团数据。会替换当前档案，建议先换一个空文件夹。"><Button size="small" disabled={store.isLoading || store.isImporting || store.loadFailed} onClick={() => setConfirmSample(true)}>载入…</Button></SRow>
-          <SRow title="清空所有数据" danger detail="移除公司、集团、人员、中介、文件和事项，设置与模板库保留。清空前自动保存快照。">
+          <SRow title="载入示例数据" detail="一套虚构的远澜、明岸品牌数据。会替换当前档案，建议先换一个空文件夹。"><Button size="small" disabled={store.isLoading || store.isImporting || store.loadFailed} onClick={() => setConfirmSample(true)}>载入…</Button></SRow>
+          <SRow title="清空所有数据" danger detail="移除公司、品牌、人员、中介、文件和事项，设置与模板库保留。清空前自动保存快照。">
             <Button kind="danger" size="small" disabled={store.isLoading || store.isImporting || store.loadFailed} onClick={() => setConfirmClear(true)}>清空…</Button>
           </SRow>
         </SGroup>
@@ -452,19 +450,15 @@ function GeneralSettings({ pane }: { pane: SettingsPane }) {
       {restoring && <ConfirmSheet title={`恢复到 ${snapshotTitle(restoring.date)} 的状态？`} message="当前状态会先自动保存一份快照，之后也可以再恢复回来。"
         details={[`快照原因：${restoring.reason}`, ...counts(restoring).map((c) => `快照里有 ${c}`), `当前：${store.data.companies.length} 家公司、${store.data.documents.length} 份文件`]}
         confirmTitle="恢复" onClose={() => setRestoring(null)} onConfirm={() => { const x = restoring; setRestoring(null); void store.restoreFromSnapshot(x); }} />}
-      {pendingBackup && (() => {
-        const i = pendingBackup.opened.info, d = store.data;
-        const when = new Date(i.exportedAt);
-        return <ConfirmSheet title="用这份备份替换当前档案？" message={`来自“${pendingBackup.fileName}”，导出于 ${isNaN(+when) ? i.exportedAt : when.toLocaleString("zh-CN")}。当前档案会先自动保存一份快照。`}
-          details={[`备份里：${i.companies} 家公司、${i.groups} 个集团、${i.people} 个人员、${i.files} 个归档文件`, `当前：${d.companies.length} 家公司、${d.groups.length} 个集团、${d.people.length} 个人员`]}
-          confirmTitle="恢复" onClose={() => setPendingBackup(null)} onConfirm={() => { const x = pendingBackup.opened; setPendingBackup(null); void restoreBackup(store, x); }} />;
-      })()}
+      {pendingBackup && <RestorePreviewSheet opened={pendingBackup.opened} fileName={pendingBackup.fileName} onClose={() => setPendingBackup(null)} />}
+      {exporting && <ExportBackupSheet onClose={() => setExporting(false)} />}
+      {unlocking && <UnlockBackupSheet path={unlocking} onClose={() => setUnlocking(null)} onOpened={(opened) => { const f = unlocking; setUnlocking(null); setPendingBackup({ opened, fileName: f.split(/[\\/]/).pop()! }); }} />}
       {pendingConfig && <ConfigImportSheet bundle={pendingConfig.bundle} fileName={pendingConfig.fileName} onClose={() => setPendingConfig(null)} />}
     </Scroll>
   );
 }
 
-// MARK: - 集团
+// MARK: - 品牌
 
 function GroupsSettings() {
   const { store, router } = useApp();
@@ -473,21 +467,23 @@ function GroupsSettings() {
   const loose = store.ungroupedCompanies.length;
   const create = () => {
     const used = new Set(store.data.groups.map((g) => store.brandColor(g)));
-    const g: CorporateGroup = { id: uuid(), name: "新集团", tops: [], extraCompanyIDs: [], notes: "", color: brandPalette.find((c) => !used.has(c)) ?? brandPalette[0] };
-    store.commit((d) => { d.groups.push(g as any); }, { label: "新建集团" });
+    const g: CorporateGroup = { id: uuid(), name: "新品牌", tops: [], extraCompanyIDs: [], notes: "", color: brandPalette.find((c) => !used.has(c)) ?? brandPalette[0] };
+    store.commit((d) => { d.groups.push(g as any); }, { label: "新建品牌" });
     router.set("settingsGroupID", g.id);
   };
   useEffect(() => { if (router.settingsGroupID === "new") create(); }, [router.settingsGroupID]);
-  return <div className="col settings-split-wrap" style={{ gap: 20 }}>
-    <PaneHeader title="集团" detail="结构图顶部的分组。删除集团只删除分组，公司和持股不受影响。"><Button kind="primary" icon="plus" onClick={create}>新建集团</Button></PaneHeader>
+  return <div className="col settings-split-wrap u-gap-20px">
+    <PaneHeader title="品牌" detail="结构图顶部的分组。删除品牌只删除分组，公司和持股不受影响。"><Button kind="primary" icon="plus" onClick={create}>新建品牌</Button></PaneHeader>
     <div className="group-settings-layout">
       <div className="s4-card scroll group-settings-list">
         {groups.map((g) => <ListItem key={g.id} mid={g.id} on={g.id === sel?.id} onClick={() => router.set("settingsGroupID", g.id)}
-          lead={<span className="v4-code" style={{ width: 28, height: 28, ...groupRing(store.brandColor(g)) }}>{[...g.name.trim()][0] ?? "集"}</span>} title={g.name} sub={`${store.companyIDsIn(g).size} 家公司${g.color && isStatusLike(g.color) ? " · 颜色与状态色冲突，建议更换" : ""}`} />)}
-        {!groups.length && <span className="muted t-meta" style={{ padding: 12 }}>还没有集团。</span>}
-        {loose > 0 && <><div className="hairline" style={{ margin: "6px 8px" }} /><span className="row gap8 t-meta muted" style={{ padding: "10px 12px" }}><span className="v4-dot" style={{ boxShadow: "inset 0 0 0 1.5px var(--muted)" }} />不属于任何集团 · {loose} 家</span></>}
+          lead={<span className="v4-code u-width-28px u-height-28px" style={{ ...groupRing(store.brandColor(g)) }}>{[...g.name.trim()][0] ?? "集"}</span>} title={g.name} sub={`${store.companyIDsIn(g).size} 家公司${g.color && isStatusLike(g.color) ? " · 颜色与状态色冲突，建议更换" : ""}`} />)}
+        {!groups.length && <span className="muted t-meta u-padding-12px">还没有品牌。</span>}
+        {loose > 0 && <><div className="hairline u-margin-6px-8px" /><span className="t-label faint u-padding-6px-12px-2px">不属于任何品牌 · {loose} 家</span>
+          {store.ungroupedCompanies.map((c) => <ListItem key={c.id} mid={c.id} on={false} onClick={() => router.openCompany(c.id)}
+            lead={<JurisdictionBadge code={c.jurisdiction} size={28} />} title={c.name} sub={`${store.jurisdictionName(c.jurisdiction)} · 点开公司可加入品牌`} />)}</>}
       </div>
-      {sel ? <GroupDetail key={sel.id} g={sel} /> : <div className="group-settings-empty"><EmptyStateView symbol="square.stack.3d.up" title="还没有集团" message="新建一个集团，选它最上层的公司，成员会按持股自动算出。" actionTitle="新建集团" action={create} /></div>}
+      {sel ? <GroupDetail key={sel.id} g={sel} /> : <div className="group-settings-empty"><EmptyStateView symbol="square.stack.3d.up" title="还没有品牌" message="新建一个品牌，选它最上层的公司，成员会按持股自动算出。" actionTitle="新建品牌" action={create} /></div>}
     </div>
   </div>;
 }
@@ -513,20 +509,19 @@ function ColorPicker({ value, onPick }: { value: string; onPick: (c: string) => 
   const dot = (c: string, on: boolean) => ({ width: 20, height: 20, borderRadius: "50%", background: c, flex: "none" as const,
     boxShadow: on ? "0 0 0 2px var(--surface), 0 0 0 4px var(--ink)" : undefined, transition: "box-shadow var(--fast) var(--ease)" });
   return (
-    <span className="col gap8" style={{ alignItems: "flex-end" }}>
-      <span style={{ display: "grid", gridTemplateColumns: "repeat(6, 20px)", gap: 8 }}>
+    <span className="col gap8 u-align-items-flex-end">
+      <span className="u-display-grid u-grid-template-columns-repeat-6-20px u-gap-8px">
         {brandPalette.map((c) => <button key={c} aria-label={`颜色 ${c}`} aria-pressed={c.toLowerCase() === shown.toLowerCase()} onClick={() => onPick(c)} style={dot(c, c.toLowerCase() === shown.toLowerCase())} />)}
       </span>
-      <label className="row gap6 t-meta" style={{ cursor: "pointer", color: "var(--muted)" }}>
+      <label className="row gap6 t-meta u-cursor-pointer u-color-muted">
         <span style={{ ...dot(custom ? shown : "conic-gradient(#4F7CF7, #3AA0C9, #178F9F, #5C6B80, #8A6D4E, #8E4E8A, #B05CD6, #7A5AF0, #4F7CF7)", custom), position: "relative" }}>
-          <input ref={input} type="color" value={shown} aria-label="自定义颜色" onInput={(e) => setPreview((e.target as HTMLInputElement).value)}
-            style={{ position: "absolute", inset: 0, opacity: 0, cursor: "pointer", width: "100%", height: "100%", border: 0, padding: 0 }} />
+          <input className="u-position-absolute u-inset-0 u-opacity-0 u-cursor-pointer u-width-100pct u-height-100pct u-border-0 u-padding-0" ref={input} type="color" value={shown} aria-label="自定义颜色" onInput={(e) => setPreview((e.target as HTMLInputElement).value)} />
         </span>
-        {custom ? <span className="mono" style={{ color: "var(--ink)" }}>{shown.toUpperCase()}</span> : "自定义…"}
+        {custom ? <span className="mono u-color-ink">{shown.toUpperCase()}</span> : "自定义…"}
       </label>
-      {preview && isStatusLike(preview) ? <span className="t-meta amber-text" role="status" style={{ maxWidth: 280, textAlign: "right" }}>红、橙、黄、绿用来表示过期、快到期和正常，不能用作集团色。松开后会保留原来的颜色。</span>
-        : rejected ? <span className="t-meta muted" role="status" style={{ maxWidth: 280, textAlign: "right" }}>{rejected} 属于状态色，没有采用，仍是 {value.toUpperCase()}。请换蓝、紫、青、灰或棕色系。</span>
-        : !preview && isStatusLike(value) ? <span className="t-meta amber-text" style={{ maxWidth: 280, textAlign: "right" }}>当前颜色 {value.toUpperCase()} 和状态色（过期、快到期、正常）相近，容易被误读成风险，建议换一个。</span> : null}
+      {preview && isStatusLike(preview) ? <span className="t-meta amber-text u-max-width-280px u-text-align-right" role="status">红、橙、黄、绿用来表示过期、快到期和正常，不能用作品牌色。松开后会保留原来的颜色。</span>
+        : rejected ? <span className="t-meta muted u-max-width-280px u-text-align-right" role="status">{rejected} 属于状态色，没有采用，仍是 {value.toUpperCase()}。请换蓝、紫、青、灰或棕色系。</span>
+        : !preview && isStatusLike(value) ? <span className="t-meta amber-text u-max-width-280px u-text-align-right">当前颜色 {value.toUpperCase()} 和状态色（过期、快到期、正常）相近，容易被误读成风险，建议换一个。</span> : null}
     </span>
   );
 }
@@ -547,44 +542,47 @@ function GroupDetail({ g }: { g: CorporateGroup }) {
   const remove = () => {
     const name = g.name;
     if (router.groupFilter === g.id) router.set("groupFilter", null);
-    const { undoID } = store.commit((d) => { d.groups = d.groups.filter((x) => x.id !== g.id); }, { label: `删除集团 ${name}` });
+    const { undoID } = store.commit((d) => { d.groups = d.groups.filter((x) => x.id !== g.id); }, { label: `删除品牌 ${name}` });
     router.set("settingsGroupID", null);
-    store.showToast(`已删除集团“${name}”，公司不受影响。`, undoID ? () => store.undoID(undoID) : undefined);
+    store.showToast(`已删除品牌“${name}”，公司不受影响。`, undoID ? () => store.undoID(undoID) : undefined);
   };
   const choose = (r: NodeRef) => {
-    if (pick === "top") save((x) => { x.tops = [...x.tops, r]; }, "设置集团顶层");
+    if (pick === "top") save((x) => { x.tops = [...x.tops, r]; }, "设置品牌顶层");
     else store.addToGroup(r.id, g.id);
     setPick(null); setQ("");
   };
   return <div className="group-detail-contents">
     <div className="group-detail-main">
+      {!rows.length && <div className="s4-card group-next row gap12">
+        <span className="col grow u-min-width-0"><b>下一步：新建这个品牌的第一家公司</b><span className="t-meta muted">建好后进入建档清单，可以随时“稍后继续”。</span></span>
+        <Button kind="primary" onClick={() => router.open({ kind: "newCompanyInGroup", group: g.id })}>新建公司</Button></div>}
       <div className="s4-card group-detail-profile">
-        <SRow title={<span className="muted" style={{ fontWeight: 500, fontSize: 13 }}>名称</span>}>
-          <InlineText value={g.name} label="集团名称" onCommit={(v) => v.trim() && save((x) => { x.name = v.trim(); }, "重命名集团")} style={{ fontWeight: 700, textAlign: "right", width: 220 }} />
+        <SRow title={<span className="muted u-font-weight-fw-regular u-font-size-fs-body">名称</span>}>
+          <InlineText className="u-font-weight-fw-strong u-text-align-right u-width-220px" value={g.name} label="品牌名称" onCommit={(v) => v.trim() && save((x) => { x.name = v.trim(); }, "重命名品牌")} />
         </SRow>
-        <SRow title={<span className="muted" style={{ fontWeight: 500, fontSize: 13 }}>颜色</span>}>
-          <ColorPicker value={store.brandColor(g)} onPick={(c) => save((x) => { x.color = c; }, "更改集团颜色")} />
+        <SRow title={<span className="muted u-font-weight-fw-regular u-font-size-fs-body">颜色</span>}>
+          <ColorPicker value={store.brandColor(g)} onPick={(c) => save((x) => { x.color = c; }, "更改品牌颜色")} />
         </SRow>
-        <SRow title={<span className="muted" style={{ fontWeight: 500, fontSize: 13 }} title="从这里沿持股往下，自动算出成员">顶层</span>}>
-          <span className="row gap6 wrap" style={{ justifyContent: "flex-end", maxWidth: 380 }}>
+        <SRow title={<span className="muted u-font-weight-fw-regular u-font-size-fs-body" title="从这里沿持股往下，自动算出成员">顶层</span>}>
+          <span className="row gap6 wrap u-justify-content-flex-end u-max-width-380px">
             {g.tops.map((t) => (
-              <span key={refKey(t)} className="v4-chip jchip" style={{ maxWidth: 320 }}>{t.kind === "company" ? <span className="v4-code" style={companyTint(store, t.id)} aria-hidden>{store.company(t.id)?.jurisdiction}</span> : <Avatar name={store.nameOf(t)} size={20} />}<span className="ellipsis">{store.nameOf(t)}</span>
-                <button aria-label={`移除顶层 ${store.nameOf(t)}`} onClick={() => save((x) => { x.tops = x.tops.filter((y) => refKey(y) !== refKey(t)); }, "移除集团顶层")}><Icon name="xmark" size={8} /></button></span>
+              <span key={refKey(t)} className="v4-chip jchip u-max-width-320px">{t.kind === "company" ? <span className="v4-code" style={companyTint(store, t.id)} aria-hidden>{badgeText(store.company(t.id)?.jurisdiction)}</span> : <Avatar name={store.nameOf(t)} size={20} />}<span className="ellipsis">{store.nameOf(t)}</span>
+                <button aria-label={`移除顶层 ${store.nameOf(t)}`} onClick={() => save((x) => { x.tops = x.tops.filter((y) => refKey(y) !== refKey(t)); }, "移除品牌顶层")}><Icon name="xmark" size={8} /></button></span>
             ))}
-            <button className="link t-meta" style={{ whiteSpace: "nowrap" }} onClick={() => { setPick(pick === "top" ? null : "top"); setQ(""); }}>+ 添加</button>
+            <button className="link t-meta u-white-space-nowrap" onClick={() => { setPick(pick === "top" ? null : "top"); setQ(""); }}>+ 添加</button>
           </span>
         </SRow>
       </div>
       {pick && (
-        <div className="s4-card group-detail-picker" style={{ padding: 8 }}>
+        <div className="s4-card group-detail-picker u-padding-8px">
           <input className="field" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={pick === "top" ? "选公司或人做顶层…" : "选要加入的公司…"} aria-label="搜索" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setPick(null); } }} />
-          <div className="col" style={{ marginTop: 6 }}>
+          <div className="col u-margin-top-6px">
             {options.map((o) => <button key={refKey(o.r)} className="v4-opt" onClick={() => choose(o.r)}><span className="v4-code" style={o.r.kind === "person" ? { borderRadius: "50%" } : undefined}>{o.code}</span><span className="grow ellipsis">{o.name}</span></button>)}
-            {!options.length && <span className="t-meta muted" style={{ padding: 10 }}>没有可选的。</span>}
+            {!options.length && <span className="t-meta muted u-padding-10px">没有可选的。</span>}
           </div>
         </div>
       )}
-      <div ref={members} className="s4-card group-detail-members" style={{ position: "relative" }}>
+      <div ref={members} className="s4-card group-detail-members u-position-relative">
         <SRow title="成员" detail={`${rows.length} 家公司`}><button className="link t-meta" onClick={() => { setPick(pick === "member" ? null : "member"); setQ(""); }}>+ 手动加入公司</button></SRow>
         <div className="group-detail-member-rows scroll">
           {rows.map((r) => {
@@ -592,11 +590,13 @@ function GroupDetail({ g }: { g: CorporateGroup }) {
             if (!c) return null;
             const m = store.membership(c.id, g);
             return (
-              <div key={c.id} data-mid={c.id} className="s4-row" style={{ minHeight: 50 }}>
-                <span className="v4-code" style={companyTint(store, c.id)}>{c.jurisdiction}</span>
-                <span className="grow ellipsis" style={{ fontSize: 13, fontWeight: 600 }}>{c.name}</span>
-                <span className="t-meta muted">{sourceLabel(m)}</span>
-                {m.kind !== "top" && <button className="link t-meta" onClick={() => { let msg = ""; const u = store.undoable("移出集团", () => { msg = store.moveOut(c.id, g.id); }); store.showToast(msg || `已把 ${c.name} 移出 ${g.name}。`, u ? () => store.undoID(u) : undefined); }}>移出</button>}
+              <div key={c.id} data-mid={c.id} className="s4-row u-min-height-50px">
+                <span className="v4-code" style={companyTint(store, c.id)}>{badgeText(c.jurisdiction)}</span>
+                <span className="grow ellipsis u-font-size-fs-body u-font-weight-fw-strong">{c.name}</span>
+                <Pill text={sourceLabel(m)} />
+                {m.kind !== "top" ? <ActionMenu icon="ellipsis" ariaLabel={`${c.name} 的更多操作`} size="small" kind="quiet" showsChevron={false} align="end" entries={[
+                  item("移出品牌", "arrow.uturn.backward", () => { let msg = ""; const u = store.undoable("移出品牌", () => { msg = store.moveOut(c.id, g.id); }); store.showToast(msg || `已把 ${c.name} 移出 ${g.name}。`, u ? () => store.undoID(u) : undefined); }),
+                ]} /> : <span className="row-actions-slot" aria-hidden="true" />}
               </div>
             );
           })}
@@ -604,13 +604,13 @@ function GroupDetail({ g }: { g: CorporateGroup }) {
         </div>
       </div>
       {excluded.length > 0 && <div className="s4-card group-detail-excluded scroll">
-        <SRow title="已移出" detail="按持股本属于这个集团，你把它们移出了。" />
-        {excluded.map((c) => <div key={c!.id} className="s4-row" style={{ minHeight: 46 }}><span className="v4-code">{c!.jurisdiction}</span><span className="grow ellipsis">{c!.name}</span><button className="link t-meta" onClick={() => store.restoreToGroup(c!.id, g.id)}>恢复</button></div>)}
+        <SRow title="已移出" detail="按持股本属于这个品牌，你把它们移出了。" />
+        {excluded.map((c) => <div key={c!.id} className="s4-row u-min-height-46px"><span className="v4-code">{badgeText(c!.jurisdiction)}</span><span className="grow ellipsis">{c!.name}</span><button className="link t-meta" onClick={() => store.restoreToGroup(c!.id, g.id)}>恢复</button></div>)}
       </div>}
     </div>
-      <div className="row group-detail-footer" style={{ padding: "0 4px", justifyContent: "space-between", gap: 16 }}>
-        <span className="t-meta muted">成员从顶层沿持股自动算出。共用的上层控股公司画在集团上方，不算成员。</span>
-        <button className="t-meta" style={{ color: "var(--danger)", fontWeight: 600, whiteSpace: "nowrap" }} onClick={remove}>删除集团</button>
+      <div className="row group-detail-footer u-padding-0-4px u-justify-content-space-between u-gap-16px">
+        <span className="t-meta muted">品牌下的公司按持股关系自动列出。共用的上层控股公司画在品牌上方，不算成员。</span>
+        <button className="t-meta u-color-danger u-font-weight-fw-strong u-white-space-nowrap" onClick={remove}>删除品牌</button>
       </div>
     </div>;
 }
@@ -624,10 +624,10 @@ function ConfigImportSheet({ bundle, fileName, onClose }: { bundle: ConfigBundle
     <Modal onClose={onClose}>
       <SheetScaffold title="导入配置" width={520} subtitle={`来自“${fileName}”，导出于 ${isNaN(+when) ? bundle.exportedAt : when.toLocaleString("zh-CN")}。公司、文件等档案数据不受影响。`}
         trailing={<><Button onClick={onClose}>取消</Button><Button kind={mode === "replace" ? "danger" : "primary"} disabled={!diff.changes} onClick={() => { void applyConfig(store, bundle, mode); onClose(); }}>{mode === "merge" ? "合并导入" : "全部替换"}</Button></>}>
-        <div className="col" style={{ gap: 18 }}>
+        <div className="col u-gap-18px">
           <FormGroup title="导入方式"><RadioGroup options={[["merge", "合并（同名覆盖）"], ["replace", "全部替换"]]} value={mode} onChange={setMode} /></FormGroup>
-          <FormGroup title="将会改变">{diff.changes ? diff.lines.map((l, i) => <span key={i}>{l}</span>) : <span className="muted">这份配置和当前的完全一样，导入后不会有任何变化。配置只包含设置和模板库；要找回公司、集团和文件，请用“从备份恢复”。</span>}</FormGroup>
-          {mode === "replace" && <span className="t-meta amber-text">全部替换会移除这里有、配置里没有的规则、用途和未使用的文件类型。</span>}
+          <FormGroup title="将会改变">{diff.changes ? diff.lines.map((l, i) => <span key={i}>{l}</span>) : <span className="muted">这份配置和当前的完全一样，导入后不会有任何变化。配置只包含设置和模板库；要找回公司、品牌和文件，请用“从备份恢复”。</span>}</FormGroup>
+          {mode === "replace" && <span className="t-meta amber-text">全部替换会移除这里有、配置里没有的规则、模板和未使用的文件类型。</span>}
         </div>
       </SheetScaffold>
     </Modal>
@@ -671,10 +671,10 @@ function SearchMultiSelect({ label, options, values, onChange, emptyLabel = "全
         <div className="col sel-list" role="listbox" aria-label={label}>
           {shown.map(([value, name]) => <div key={value} className={`sel-opt ${selected.has(value) ? "on" : ""}`} role="option" aria-selected={selected.has(value)}>
             <Checkbox checked={selected.has(value)} onChange={() => toggle(value)} ariaLabel={`${selected.has(value) ? "取消" : "选择"}${name}`}>
-              <span className="col grow" style={{ minWidth: 0 }}><span>{name}</span>{name !== value && <span className="t-meta muted">{value}</span>}</span>
+              <span className="col grow u-min-width-0"><span>{name}</span>{name !== value && <span className="t-meta muted">{value}</span>}</span>
             </Checkbox>
           </div>)}
-          {!shown.length && <span className="t-meta muted" style={{ padding: "10px 12px" }}>没有匹配“{query.trim()}”的选项</span>}
+          {!shown.length && <span className="t-meta muted u-padding-10px-12px">没有匹配“{query.trim()}”的选项</span>}
         </div>
       </div>
     </Popover>
@@ -689,7 +689,7 @@ function DocumentTypeForm({ type, onChange }: { type: DocumentType; onChange: (t
   const selectedJurisdictions = type.jurisdictions.length ? type.jurisdictions : store.data.library.jurisdictions.map((j) => j.code);
   const formOptions = [...new Set(store.data.library.jurisdictions.filter((j) => selectedJurisdictions.includes(j.code)).flatMap((j) => j.entityForms))].sort().map((f) => [f, f] as [string, string]);
   return (
-    <div className="col" style={{ gap: 18 }}>
+    <div className="col u-gap-18px">
       <FormGroup title="基本信息" canvas>
         <FieldRow label="显示名称"><TextField value={type.name} onChange={(name) => set({ name })} placeholder="例如：商业登记证" /></FieldRow>
         <FieldRow label="通用类别" hint="跨法域归并同类文件，例如“存续证明”；也用作矩阵的列"><TextField value={type.category} onChange={(category) => set({ category })} placeholder="例如：存续证明" /></FieldRow>
@@ -707,7 +707,7 @@ function DocumentTypeForm({ type, onChange }: { type: DocumentType; onChange: (t
         <RadioGroup options={validityKinds.map((k) => [k, validityLabel[k]] as [ValidityKind, string])} value={type.validity} onChange={(validity) => set({ validity })} />
         {type.validity === "monthsAfterIssue" && <FieldRow label="有效月数" hint="从签发日起算"><SelectField options={months.map((m) => [m, `${m} 个月`] as [number, string])} value={type.validityMonths ?? 6} onChange={(validityMonths) => set({ validityMonths })} minWidth={140} /></FieldRow>}
       </FormGroup>
-      {type.builtIn && <span className="t-meta muted" style={{ padding: "0 4px" }}>内置类型，可以修改。名称和有效期请按中介和银行的要求核对。</span>}
+      {type.builtIn && <span className="t-meta muted u-padding-0-4px">内置类型，可以修改。名称和有效期请按中介和银行的要求核对。</span>}
     </div>
   );
 }
@@ -726,6 +726,9 @@ function ArchiveItemsSettings() {
   });
   const [editing, setEditing] = useState<string | null>(null);
   const [addingJ, setAddingJ] = useState(false);
+  const [editingJ, setEditingJ] = useState<string | null>(null);
+  const [jtab, setJtab] = useState<"docs" | "rules">(() => (router.settingsPane === "rules" ? "rules" : "docs"));
+  const [ruleSel, setRuleSel] = useState<string | null>(null);
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
   const personTypes = lib.documentTypes.filter((t) => t.owner === "person");
   const saveType = (t: DocumentType) => store.saveLibrary((l) => { const i = l.documentTypes.findIndex((x) => x.id === t.id); if (i >= 0) l.documentTypes[i] = t as any; });
@@ -736,9 +739,9 @@ function ArchiveItemsSettings() {
       l.documentTypes = l.documentTypes.filter((t) => t.id !== id);
       if (l.archiveItems) for (const k of Object.keys(l.archiveItems)) l.archiveItems[k] = l.archiveItems[k].filter((x) => x !== id);
     });
-    const u = store.recordUndo(`删除条目 ${name}`, before);
+    const u = store.recordUndo(`删除文件类型 ${name}`, before);
     setEditing(null);
-    store.showToast(`已删除条目“${name}”。`, u ? () => store.undoID(u) : undefined);
+    store.showToast(`已删除文件类型“${name}”。`, u ? () => store.undoID(u) : undefined);
   };
   const person = code === personScope;
   const ids = person ? personTypes.map((t) => t.id) : store.templateItems(code);
@@ -747,45 +750,64 @@ function ArchiveItemsSettings() {
   const name = person ? "人员文件" : store.jurisdictionName(code);
   return (<>
     <Split
-      header={<PaneHeader title="档案清单" detail="每个法域的公司默认管理哪些文件。新建公司时自动套用，之后可以逐家调整。"><span className="settings-header-actions"><Button kind="primary" icon="plus" onClick={() => setAddingJ(true)}>新建法域</Button><Button kind="primary" icon="plus" onClick={() => setCreatingIn(code)}>新建条目</Button></span></PaneHeader>}
+      header={<PaneHeader title="法域与常备文件" detail="每个法域应常备哪些文件、要做哪些申报。新建公司时自动套用。"><span className="settings-header-actions"><Button kind="primary" icon="plus" onClick={() => setAddingJ(true)}>新建法域</Button></span></PaneHeader>}
       list={<>
         {lib.jurisdictions.map((j) => {
           const n = store.data.companies.filter((c) => c.jurisdiction === j.code).length;
-          return <ListItem key={j.code} mid={j.code} on={code === j.code} onClick={() => setCode(j.code)} lead={<span className="v4-code">{j.code}</span>} title={j.name}
-            sub={`${store.templateItems(j.code).length} 个条目 · ${n ? `${n} 家公司` : "暂无公司"}${lib.archiveItems?.[j.code] ? " · 已调整" : ""}`} />;
+          return <ListItem key={j.code} mid={j.code} on={code === j.code} onClick={() => setCode(j.code)} lead={<span className="v4-code">{badgeText(j.code)}</span>} title={j.name}
+            sub={`${store.templateItems(j.code).length} 个文件类型 · ${n ? `${n} 家公司` : "还没有公司"}${lib.archiveItems?.[j.code] ? " · 已调整" : ""}`} />;
         })}
-        <ListItem on={person} onClick={() => setCode(personScope)} lead={<span className="v4-code" style={{ borderRadius: "50%" }}>人</span>} title="人员文件" sub={`${personTypes.length} 个条目`} />
+        <ListItem on={person} onClick={() => setCode(personScope)} lead={<span className="v4-code u-border-radius-50pct">人</span>} title="人员文件" sub={`${personTypes.length} 个文件类型`} />
       </>}
       detail={<>
-        <SGroup scope={code} footer={person ? "护照、身份证等挂在人名下的文件。" : "内置条目是管理用的起始清单，不代表已核验的法定要求。"}>
-          <SRow title={name} detail={person ? "挂在人名下的文件。" : `${name}公司默认管理这些文件。`}>
-            {!person && lib.archiveItems?.[code] && <Button size="small" kind="quiet" onClick={() => store.saveLibrary((l) => { if (l.archiveItems) delete l.archiveItems[code]; })}>恢复内置</Button>}
-          </SRow>
-          {!ids.length && <SRow title={<span className="muted" style={{ fontWeight: 400 }}>还没有条目。</span>} />}
+        {/* beta.13：标题行在上（名称 + 编辑），分段控件在下，再是清单 */}
+        <div className="row gap10 jur-head">
+          <b className="jur-title">{name}</b>
+          <span className="t-meta muted grow">{person ? "挂在人名下的文件" : `${store.data.companies.filter((c) => c.jurisdiction === code).length} 家公司${lib.archiveItems?.[code] ? " · 已调整" : ""}`}</span>
+          {/* beta.17：一枚“编辑法域”+ 一个“更多”菜单，不再一个文字链一个按钮高低不齐 */}
+          {!person && <span className="row gap8 jur-actions"><Button size="small" icon="pencil" onClick={() => setEditingJ(code)}>编辑法域</Button>
+            <ActionMenu icon="ellipsis" ariaLabel="更多" size="small" align="end" showsChevron={false} entries={[
+              item("恢复内置清单", "arrow.counterclockwise", () => store.saveLibrary((l) => { if (l.archiveItems) delete l.archiveItems[code]; }), { disabled: !lib.archiveItems?.[code] }),
+            ]} /></span>}
+        </div>
+        {!person && <div className="row"><Segmented ariaLabel="内容" panelID="jur-content" value={jtab} onChange={setJtab} options={[["docs", `常备文件 ${ids.length}`], ["rules", `申报规则 ${lib.rules.filter((r) => r.jurisdictions.includes(code)).length}`]]} /></div>}
+        <div {...(person ? {} : tabPanelProps("jur-content", [["docs", 0], ["rules", 0]], jtab))} className="col gap12 tabpanel">{!person && jtab === "rules" ? <JurisdictionRules code={code} selected={ruleSel} onSelect={setRuleSel} /> : <>
+        <SGroup scope={code} footer={person ? "护照、身份证等挂在人名下的文件。" : "内置清单只是起点，请按当地要求核对。"}>
+          {!ids.length && <SRow title={<span className="muted u-font-weight-fw-regular">还没有文件类型。</span>} />}
           {ids.map((id, i) => {
             const t = store.docType(id);
             return (
-              <div key={id} data-mid={id} className="s4-row item-row" style={{ minHeight: 56, cursor: "default" }} onDoubleClick={() => setEditing(id)}>
-                <span className="col grow" style={{ gap: 2, minWidth: 0 }}><span className="ellipsis" style={{ fontWeight: 600 }}>{t?.name ?? id}</span><span className="t-meta muted ellipsis">{t ? validityText(t) : ""}</span></span>
-                <span className="row gap4 tools">
-                  {!person && <><button className="tool" title="上移" disabled={i === 0} onClick={() => move(i, -1)}><Icon name="chevron.up" size={10} /></button>
-                    <button className="tool" title="下移" disabled={i === ids.length - 1} onClick={() => move(i, 1)}><Icon name="chevron.down" size={10} /></button>
-                    <button className="tool" title={`从${name}的清单中去掉（不删除已有文件）`} onClick={() => store.setTemplateItems(ids.filter((x) => x !== id), code)}><Icon name="minus" size={10} /></button></>}
-                </span>
-                <Button size="small" onClick={() => setEditing(id)}>编辑</Button>
+              <div key={id} data-mid={id} className="s4-row item-row row-open u-min-height-56px" role="button" tabIndex={0} aria-label={`编辑 ${t?.name ?? id}`}
+                onClick={(e) => { if ((e.target as HTMLElement).closest("button, [role=menu]")) return; setEditing(id); }}
+                onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); setEditing(id); } }}>
+                <span className="col grow u-gap-2px u-min-width-0"><span className="ellipsis u-font-weight-fw-strong">{t?.name ?? id}</span><span className="t-meta muted ellipsis">{t ? validityText(t) : ""}</span></span>
+                {/* beta.20 RowActions：整行点开编辑；排序、去掉进 … */}
+                {!person && <ActionMenu icon="ellipsis" ariaLabel={`${t?.name ?? id} 的更多操作`} size="small" kind="quiet" showsChevron={false} align="end" entries={[
+                  item("上移", "chevron.up", () => move(i, -1), { disabled: i === 0 }),
+                  item("下移", "chevron.down", () => move(i, 1), { disabled: i === ids.length - 1 }),
+                  divider,
+                  item(`从${name}的清单中去掉`, "minus.circle", () => store.setTemplateItems(ids.filter((x) => x !== id), code)),
+                ]} />}
+                <Icon name="chevron.right" size={12} className="row-open-chevron" />
               </div>
             );
           })}
         </SGroup>
-        {candidates.length > 0 && <SGroup>
-          <SRow title="可添加的已有类型" detail="其他法域也在用的文件类型。" />
-          {candidates.map((c) => <SRow key={c.id} title={<span style={{ fontWeight: 500 }}>{c.name}</span>}><Button size="small" kind="quiet" icon="plus" onClick={() => store.setTemplateItems([...ids, c.id], code)}>添加</Button></SRow>)}
-        </SGroup>}
+        <div className="row gap8">
+          <ActionMenu title="+ 添加文件类型" kind="quiet" size="small" entries={[
+            ...(candidates.length ? [header("已有的文件类型"), ...candidates.map((t) => item(t.name, "doc.text", () => store.setTemplateItems([...ids, t.id], code)))] : []),
+            ...(candidates.length ? [divider] : []),
+            item("新建文件类型…", "plus", () => setCreatingIn(code)),
+          ]} />
+          {!person && <span className="t-meta muted">个别公司不需要某项时，在公司页的缺项上点“不适用”。</span>}
+        </div>
+        </>}</div>
       </>}
     />
     {editing && <ItemEditSheet id={editing} scope={code} onClose={() => setEditing(null)} onDelete={deleteType} />}
     {creatingIn && <NewItemSheet scope={creatingIn} onClose={() => setCreatingIn(null)} onCreated={(id) => { setCreatingIn(null); setEditing(id); }} />}
     {addingJ && <JurisdictionForm onClose={() => setAddingJ(false)} onAdded={(c) => setCode(c)} />}
+    {editingJ && <JurisdictionForm editCode={editingJ} onClose={() => setEditingJ(null)} onAdded={(c) => setCode(c)} />}
   </>);
 }
 
@@ -802,10 +824,10 @@ function ItemEditSheet({ id, scope, onClose, onDelete }: { id: string; scope: st
   const used = store.data.documents.filter((d) => d.typeID === t.id).length;
   return (
     <Modal onClose={onClose}>
-      <SheetScaffold title={draft.name || "未命名条目"} subtitle={used ? `已有 ${used} 份文件使用这个类型` : "还没有文件使用这个类型"} width={680}
+      <SheetScaffold title={draft.name || "未命名文件类型"} subtitle={used ? `已有 ${used} 份文件使用这个类型` : "还没有文件使用这个类型"} width={680}
         leading={!t.builtIn && <Button kind="quiet" disabled={used > 0} title={used ? "仍有文件使用这个类型" : "从所有法域删除这个类型"} onClick={() => { onClose(); onDelete(t.id); }}>删除类型</Button>}
         trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" onClick={save}>保存</Button></>}>
-        <div className="col" style={{ gap: 18 }}>
+        <div className="col u-gap-18px">
           <DocumentTypeForm type={draft} onChange={setDraft} />
           <FormGroup title="签署">
             <Switch checked={!!draft.requiresSignature} onChange={(v) => setDraft({ ...draft, requiresSignature: v || undefined })}>这类文件需要签署（决议、会议记录、转让文书等）</Switch>
@@ -839,42 +861,56 @@ function NewItemSheet({ scope, onClose, onCreated }: { scope: string; onClose: (
   };
   return (
     <Modal onClose={onClose}>
-      <SheetScaffold title="新建条目" width={560} onSubmit={create} subtitle={person ? "添加到人员文件，例如护照、身份证、住址证明。" : `添加到${jName}的档案清单；之后新建${jName}公司时自动带出。`}
+      <SheetScaffold title="新建文件类型" width={560} onSubmit={create} subtitle={person ? "添加到人员文件，例如护照、身份证、住址证明。" : `添加到${jName}的档案清单；之后新建${jName}公司时自动带出。`}
         trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" disabled={!valid} onClick={create}>添加</Button></>}>
-        <div className="col" style={{ gap: 18 }}>
+        <div className="col u-gap-18px">
           <ArchiveItemFields draft={draft} onChange={setDraft} />
-          {!person && <FormGroup title="适用范围"><Checkbox checked={all} onChange={setAll}>其他法域的公司也可以添加这个条目</Checkbox></FormGroup>}
+          {!person && <FormGroup title="适用范围"><Checkbox checked={all} onChange={setAll}>其他法域的公司也可以添加这个文件类型</Checkbox></FormGroup>}
         </div>
       </SheetScaffold>
     </Modal>
   );
 }
 
-function JurisdictionForm({ onClose, onAdded }: { onClose: () => void; onAdded: (code: string) => void }) {
+/** 新建或编辑法域。5.6：建好后可以改名称、徽章简称和公司类型；代码作为数据标识不变。 */
+export function JurisdictionForm({ onClose, onAdded, editCode }: { onClose: () => void; onAdded: (code: string) => void; editCode?: string }) {
   const { store } = useApp();
-  const [code, setCode] = useState("");
-  const [name, setName] = useState("");
+  const existing = editCode ? store.jurisdiction(editCode) : undefined;
+  const [code, setCode] = useState(existing?.code ?? "");
+  const [name, setName] = useState(existing?.name ?? "");
+  const [short, setShort] = useState(existing?.short ?? "");
+  const [forms, setForms] = useState((existing?.entityForms ?? []).join("、"));
   const [attempted, setAttempted] = useState(false);
   const c = code.trim().toUpperCase();
-  const dup = store.jurisdiction(c);
-  const error = !c ? (attempted ? "请填写法域代码" : null) : dup ? `已有法域 ${dup.name}（${c}）` : null;
-  const add = () => {
+  const dup = !existing ? store.jurisdiction(c) : undefined;
+  const bad = c && !/^[A-Z0-9][A-Z0-9-]{1,7}$/.test(c);
+  const error = !c ? (attempted ? "请填写法域代码" : null) : bad ? "2–8 个字母或数字，可用连字符，例如 US-DE" : dup ? `已有法域 ${dup.name}（${c}）` : null;
+  const shortError = short.trim().length > 3 ? "最多 3 个字符" : null;
+  const save = () => {
     setAttempted(true);
-    if (!c || dup) return;
+    if (!c || dup || bad || shortError) return;
+    const entityForms = forms.split(/[、,，\n]/).map((x) => x.trim()).filter(Boolean);
     store.saveLibrary((l) => {
-      l.jurisdictions.push({ code: c, name: name.trim() || c, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, entityForms: [] });
-      l.archiveItems = { ...(l.archiveItems ?? {}), [c]: [] };
+      const j = l.jurisdictions.find((x) => x.code === c);
+      if (j) { j.name = name.trim() || c; j.short = short.trim() || undefined; j.entityForms = entityForms; }
+      else {
+        l.jurisdictions.push({ code: c, name: name.trim() || c, short: short.trim() || undefined, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, entityForms });
+        l.archiveItems = { ...(l.archiveItems ?? {}), [c]: [] };
+      }
     });
-    store.showToast(`已添加法域 ${name.trim() || c}`);
+    store.showToast(existing ? `已更新法域 ${name.trim() || c}` : `已添加法域 ${name.trim() || c}`);
     onAdded(c);
     onClose();
   };
   return (
     <Modal onClose={onClose}>
-      <SheetScaffold title="新建法域" subtitle="新建后可以为这个法域设置档案条目。" width={460} onSubmit={add} trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" onClick={add}>添加</Button></>}>
+      <SheetScaffold title={existing ? "编辑法域" : "新建法域"} subtitle={existing ? `代码 ${existing.code} 用作数据标识，不能修改。` : "新建后可以为这个法域设置常备文件和申报规则。"} width={480} onSubmit={save}
+        trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" onClick={save}>{existing ? "保存" : "添加"}</Button></>}>
         <FormGroup>
-          <FieldRow label="代码" hint="2–3 个字母，例如 MY" error={error}><TextField value={code} onChange={setCode} placeholder="MY" autoFocus /></FieldRow>
-          <FieldRow label="名称"><TextField value={name} onChange={setName} placeholder="例如：马来西亚" /></FieldRow>
+          {!existing && <FieldRow label="代码" hint="2–8 个字母或数字，例如 MY、US-DE" error={error}><TextField value={code} onChange={setCode} placeholder="US-DE" autoFocus /></FieldRow>}
+          <FieldRow label="名称"><TextField value={name} onChange={setName} placeholder="例如：美国 · 特拉华州" autoFocus={!!existing} /></FieldRow>
+          <FieldRow label="徽章简称" hint={`最多 3 个字符；留空时显示“${badgeText(c || "")}”`} error={shortError}><TextField value={short} onChange={setShort} placeholder={badgeText(c || "") || "DE"} width={120} /></FieldRow>
+          <FieldRow label="公司类型" hint="用顿号或逗号分隔，例如 Corporation、LLC"><TextField value={forms} onChange={setForms} placeholder="Corporation、LLC" /></FieldRow>
         </FormGroup>
       </SheetScaffold>
     </Modal>
@@ -889,15 +925,15 @@ function PacketSettings() {
   const packets = store.data.library.packets;
   return (
     <Scroll>
-      <PaneHeader title="文件包用途" detail="准备文件包时按用途挑选材料，例如银行开户、年度审计、KYC 更新。">
-        <Button kind="primary" icon="plus" onClick={() => setEditing({})}>新建用途</Button>
+      <PaneHeader title="文件包模板" detail="准备文件包时按模板挑选文件，例如银行开户、年度审计、KYC 更新。">
+        <Button kind="primary" icon="plus" onClick={() => setEditing({})}>新建模板</Button>
       </PaneHeader>
       <SGroup>
-        {!packets.length && <SRow title="还没有用途" detail="新建用途，选它需要哪些类别的文件。" />}
+        {!packets.length && <SRow title="还没有模板" detail="新建模板，选它需要哪些类别的文件。" />}
         {packets.map((p) => (
-          <SRow key={p.id} title={p.name || "未命名用途"}
+          <SRow key={p.id} title={p.name || "未命名模板"}
             detail={[p.categories.length ? p.categories.join("、") : "未选文件类别", p.includeDirectorsPassports ? "附董事护照" : "", p.maxAgeMonths ? `${p.maxAgeMonths} 个月内签发` : ""].filter(Boolean).join(" · ")}>
-            <Button size="small" onClick={() => setEditing({ id: p.id })}>编辑</Button>
+            <button className="row-open-btn" aria-label={`编辑 ${p.name || "未命名模板"}`} onClick={() => setEditing({ id: p.id })}><Icon name="chevron.right" size={12} /></button>
           </SRow>
         ))}
       </SGroup>
@@ -908,7 +944,44 @@ function PacketSettings() {
 
 // MARK: - 合规规则（只管算法；日期对不对在每件到期事项上确认）
 
-function RulesSettings() {
+/** 5.6：法域页里的“申报规则”分区——只列这个法域的规则，点开在弹窗里编辑。 */
+function JurisdictionRules({ code, selected, onSelect }: { code: string; selected: string | null; onSelect: (id: string | null) => void }) {
+  const { store } = useApp();
+  const rules = store.data.library.rules.filter((r) => r.jurisdictions.includes(code));
+  const rule = store.data.library.rules.find((r) => r.id === selected);
+  const add = () => {
+    const r: RuleTemplate = { id: `custom.${uuid().slice(0, 8)}`, name: "新规则", localName: "", jurisdictions: [code], entityForms: [], schedule: { kind: "annualFixed", date: "12-31" }, adjust: "none",
+      requiredDocTypeIDs: [], responsibleHint: "", penalty: "", notes: "", needsReview: false, enabled: true, builtIn: false };
+    store.saveLibrary((l) => { l.rules.push(r as any); });
+    onSelect(r.id);
+  };
+  const remove = (r: RuleTemplate) => {
+    const before = store.data;
+    store.saveLibrary((l) => { l.rules = l.rules.filter((x) => x.id !== r.id); });
+    const id = store.recordUndo(`删除规则 ${r.name}`, before);
+    onSelect(null);
+    store.showToast(`已删除规则“${r.name}”。`, id ? () => store.undoID(id) : undefined);
+  };
+  return (<>
+    <SGroup footer="算出来的日期在每件申报事项上确认或修改。">
+      {!rules.length && <SRow title={<span className="muted u-font-weight-fw-regular">这个法域还没有申报规则，Charter 不会为这里的公司生成到期提醒。</span>} />}
+      {rules.map((r) => (
+        <button key={r.id} className="s4-row item-row settings-click-row" onClick={() => onSelect(r.id)}>
+          <span className="col grow u-gap-2px u-min-width-0 u-text-align-left"><span className="ellipsis u-font-weight-fw-strong" style={{ color: r.enabled ? undefined : "var(--muted)" }}>{r.name || "未命名规则"}</span>
+            <span className="t-meta muted ellipsis">{r.enabled ? store.scheduleText(r.schedule) : "已停用"}</span></span>
+          <Icon name="chevron.right" size={14} className="muted" />
+        </button>))}
+    </SGroup>
+    <div className="row"><Button size="small" kind="quiet" icon="plus" onClick={add}>新建规则</Button></div>
+    {rule && <Modal onClose={() => onSelect(null)}>
+      <SheetScaffold title={rule.name || "申报规则"} width={720} onCloseButton={() => onSelect(null)} trailing={<Button kind="primary" onClick={() => onSelect(null)}>完成</Button>}>
+        <RuleForm key={rule.id} rule={rule} onDelete={() => remove(rule)} />
+      </SheetScaffold>
+    </Modal>}
+  </>);
+}
+
+function _RulesSettings() {
   const { store } = useApp();
   const [selection, setSelection] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -943,18 +1016,18 @@ function RulesSettings() {
       header={<PaneHeader title="合规规则" detail="各法域的截止日怎么算。算出来的日期在每件到期事项上确认或修改。"><Button kind="primary" icon="plus" onClick={add}>新建规则</Button></PaneHeader>}
       scope={q}
       list={<>
-        <input className="field rule-search-557" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索规则" aria-label="搜索规则" style={{ height: 34, marginBottom: 4 }} />
+        <input className="field rule-search-557 u-height-34px u-margin-bottom-4px" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索规则" aria-label="搜索规则" />
         {byJ.map(({ j, list }) => (
-          <div key={j.code} className="col" style={{ gap: 1 }}>
-            <span className="v4-label" style={{ padding: "10px 10px 4px" }}>{j.name}</span>
+          <div key={j.code} className="col u-gap-1px">
+            <span className="v4-label u-padding-10px-10px-4px">{j.name}</span>
             {list.map((r) => <ListItem key={r.id} mid={r.id} on={r.id === selection} onClick={() => setSelection(r.id)} title={<span style={{ color: r.enabled || r.id === selection ? undefined : "var(--muted)" }}>{r.name || "未命名规则"}</span>}
               sub={r.enabled ? store.scheduleText(r.schedule) : "已停用"} />)}
           </div>
         ))}
-        {!byJ.length && <span className="muted t-meta" style={{ padding: 12 }}>没有符合的规则。</span>}
+        {!byJ.length && <span className="muted t-meta u-padding-12px">没有符合的规则。</span>}
       </>}
       detail={rule ? <RuleForm key={rule.id} rule={rule} onDelete={() => remove(rule)} />
-        : <div className="col grow" style={{ justifyContent: "center" }}><EmptyStateView symbol="calendar.badge.clock" title="选择一条规则" message="可以调整截止日的算法、遇周末怎么处理，以及适用哪些公司。" /></div>}
+        : <div className="col grow u-justify-content-center"><EmptyStateView symbol="calendar.badge.clock" title="选择一条规则" message="可以调整截止日的算法、遇周末怎么处理，以及适用哪些公司。" /></div>}
     />
   );
 }
@@ -990,9 +1063,9 @@ function RuleForm({ rule, onDelete }: { rule: RuleTemplate; onDelete: () => void
   const n = store.data.companies.filter((c) => r.enabled && r.jurisdictions.includes(c.jurisdiction) && (!r.entityForms.length || r.entityForms.includes(c.entityForm)) && !c.disabledRuleIDs.includes(r.id)).length;
   const stateText = saveState === "saving" ? "正在保存…" : saveState === "failed" ? "保存失败" : "已自动保存";
   return (
-    <div className="col rule-form-557" style={{ gap: 14 }}>
+    <div className="col rule-form-557 u-gap-14px">
       <div className="s4-card">
-        <SRow title={<InlineText value={r.name} label="规则名称" onCommit={(name) => set({ name })} style={{ fontSize: 19, fontWeight: 700 }} />} detail={`${store.scheduleText(r.schedule)} · 适用 ${n} 家公司`}>
+        <SRow title={<InlineText className="u-font-size-fs-title u-font-weight-fw-strong" value={r.name} label="规则名称" onCommit={(name) => set({ name })} />} detail={`${store.scheduleText(r.schedule)} · 适用 ${n} 家公司`}>
           <span className={`t-meta rule-save-state ${saveState === "failed" ? "red-text" : "muted"}`} role="status">{stateText}</span>
           {saveState === "failed" && <Button size="small" onClick={() => setRetry((x) => x + 1)}>重试</Button>}
           <Switch checked={r.enabled} onChange={(enabled) => set({ enabled })}>启用</Switch>
@@ -1005,7 +1078,7 @@ function RuleForm({ rule, onDelete }: { rule: RuleTemplate; onDelete: () => void
       <FormGroup title="适用范围" canvas>
         <FieldRow label="法域" hint="选择这条规则适用的法域。"><SearchMultiSelect label="法域" options={jurisdictionOptions} values={r.jurisdictions} onChange={(jurisdictions) => set({ jurisdictions })} emptyLabel="请选择法域" /></FieldRow>
         <FieldRow label="公司类型" hint="留空则适用于所选法域里的全部公司类型。"><SearchMultiSelect label="公司类型" options={formOptions} values={r.entityForms} onChange={(entityForms) => set({ entityForms })} emptyLabel="全部公司类型" /></FieldRow>
-        {n === 0 && <span className="t-meta muted" style={{ padding: "0 14px 12px" }}>当前条件没有匹配的公司。</span>}
+        {n === 0 && <span className="t-meta muted u-padding-0-14px-12px">当前条件没有匹配的公司。</span>}
       </FormGroup>
       <FormGroup title="说明" canvas>
         <FieldRow label="当地名称"><TextField value={r.localName} onChange={(localName) => set({ localName })} placeholder="可选" /></FieldRow>
@@ -1013,38 +1086,34 @@ function RuleForm({ rule, onDelete }: { rule: RuleTemplate; onDelete: () => void
         <FieldRow label="逾期后果"><TextField multiline rows={2} value={r.penalty} onChange={(penalty) => set({ penalty })} placeholder="可选" /></FieldRow>
         <FieldRow label="备注"><TextField multiline rows={3} value={r.notes} onChange={(notes) => set({ notes })} placeholder="可选" /></FieldRow>
       </FormGroup>
-      <div className="row" style={{ justifyContent: "flex-end", padding: "0 4px" }}>
-        <button className="t-meta" style={{ color: "var(--danger)", fontWeight: 600 }} onClick={onDelete}>删除规则</button>
+      <div className="row u-justify-content-flex-end u-padding-0-4px">
+        <button className="t-meta u-color-danger u-font-weight-fw-strong" onClick={onDelete}>删除规则</button>
       </div>
     </div>
   );
 }
 
-// MARK: - 材料范围（5.3）
+// MARK: - 文件范围（5.3）
 
 function ScopeSettings() {
   const { store, router } = useApp();
   const presets = store.data.settings.scopePresets ?? [];
   const companies = store.data.companies.filter((c) => c.status !== "dissolved" && c.status !== "redomiciled");
-  const unconf = companies.filter((c) => !store.scopeConfigured(ref("company", c.id)));
-  const unconfP = store.data.people.filter((p) => !store.scopeConfigured(ref("person", p.id)));
   return (
     <Scroll>
-      <PaneHeader title="材料范围" detail="Charter 只按“由你保管”的材料算完整度。法域清单只是建议，出现在完整性审阅里。" />
-      <SGroup footer="没设置过范围的公司和人员显示“未配置材料范围”，不显示百分比。">
-        <SRow title="公司" detail={`${companies.length - unconf.length}/${companies.length} 家已配置`}>
-          {unconf.length > 0 && <Button size="small" onClick={() => router.open({ kind: "scope", ownerKind: "company", owners: unconf.map((c) => c.id) })}>配置未配置的 {unconf.length} 家…</Button>}
+      <PaneHeader title="文件范围" detail="每家公司默认需要法域模板里的全部常备文件。不适用或不归你保管的可以设为“不适用”，不算缺件；单家公司也可在公司页“设置需要哪些材料”里改。" />
+      <SGroup footer="完整度和缺件只算“需要”的文件。">
+        <SRow title="公司" detail={`${companies.length} 家`}>
           <Button size="small" onClick={() => router.open({ kind: "scope", ownerKind: "company" })}>批量设置…</Button>
         </SRow>
-        <SRow title="人员" detail={`${store.data.people.length - unconfP.length}/${store.data.people.length} 人已配置`}>
-          {unconfP.length > 0 && <Button size="small" onClick={() => router.open({ kind: "scope", ownerKind: "person", owners: unconfP.map((p) => p.id) })}>配置未配置的 {unconfP.length} 人…</Button>}
+        <SRow title="人员" detail={`${store.data.people.length} 人`}>
           <Button size="small" onClick={() => router.open({ kind: "scope", ownerKind: "person" })}>批量设置…</Button>
         </SRow>
       </SGroup>
-      <SGroup footer="在“设置材料范围”面板里把一组设置存成方案，之后可以一键套用到新公司或新人员。">
+      <SGroup footer="在“设置文件范围”面板里把一组设置存成方案，之后可以一键套用到新公司或新人员。">
         {!presets.length && <SRow title="还没有保存过方案" />}
         {presets.map((p) => (
-          <SRow key={p.id} title={p.name} detail={`${p.kind === "company" ? "公司" : "人员"} · ${Object.keys(p.plan).length} 个条目`}>
+          <SRow key={p.id} title={p.name} detail={`${p.kind === "company" ? "公司" : "人员"} · ${Object.keys(p.plan).length} 个文件类型`}>
             <Button size="small" kind="danger" onClick={() => store.saveSettings((s) => { s.scopePresets = (s.scopePresets ?? []).filter((x) => x.id !== p.id); })}>删除</Button>
           </SRow>
         ))}
@@ -1055,18 +1124,18 @@ function ScopeSettings() {
 
 function PrivacySettings() {
   const rows: [string, string][] = [
-    ["文字识别（OCR）", "在这台电脑上完成：Mac 用系统自带的文字识别，Windows 用系统自带的 OCR。不联网，不上传。"],
+    ["文字识别（OCR）", "在这台电脑上完成：文字识别用系统自带功能，不联网、不上传。"],
     ["分类建议与去重", "按本机的关键词规则和文件内容哈希（SHA-256）判断，不调用任何在线服务。"],
-    ["识别结果存在哪里", "只存在你的数据文件夹里（data/inbox.json 保存前 600 个字的摘录）。归档后摘录随待整理条目一起清除。"],
-    ["文件副本", "归档时 Charter 把文件复制进数据文件夹；移到废纸篓或清空，都只作用于这份副本，不碰你原来的文件。"],
+    ["识别结果存在哪里", "只存在你的数据文件夹里（data/inbox.json 保存前 600 个字的摘录）。归档后摘录随待整理文件类型一起清除。"],
+    ["文件副本", "删除只作用于 Charter 里的副本，你原来的文件不受影响。"],
     ["同步", "Charter 不运营服务器。数据文件夹放在 iCloud 云盘或 OneDrive 时，由它们负责同步。"],
-    ["检查更新", "唯一会主动联网的功能：只读取最新版本号和发布说明，不上传任何档案数据。可在“关于与更新”里关闭自动检查。"],
+    ["检查更新", "只联网检查新版本，不上传你的数据。可以关闭。"],
   ];
   return (
     <Scroll>
-      <PaneHeader title="隐私与本地处理" detail="人员材料里有护照、身份证件和 KYC。下面说明 Charter 怎么处理它们。" />
+      <PaneHeader title="隐私与本地处理" detail="人员文件里有护照、身份证件和 KYC。下面说明 Charter 怎么处理它们。" />
       <SGroup>{rows.map(([t, d]) => <SRow key={t} title={t} detail={d} />)}</SGroup>
-      <span className="t-meta muted" style={{ padding: "0 4px" }}>加密存储、敏感文件标记、缩略图遮罩和导出脱敏在后续版本单独评估。</span>
+      <span className="t-meta muted u-padding-0-4px">加密存储、敏感文件标记、缩略图遮罩和导出脱敏在后续版本单独评估。</span>
     </Scroll>
   );
 }
@@ -1264,7 +1333,7 @@ function useCalendarAutoSyncController() {
 type CalendarAutoSyncController = ReturnType<typeof useCalendarAutoSyncController>;
 
 function CalendarAutoSync({ view, controller }: { view: "toggle" | "status"; controller: CalendarAutoSyncController }) {
-  if (view === "toggle") return <SRow title={<span className="reminder-status-559"><span>开启到期提醒</span><Pill text={controller.statusText} kind={controller.statusKind} /></span>}
+  if (view === "toggle") return <SRow title={<span className="reminder-status-559"><span>开启到期提醒</span>{controller.statusText !== "已开启" && <Pill text={controller.statusText} kind={controller.statusKind} />}</span>}
     detail={controller.busy ? controller.detail : !controller.primary ? `这台电脑不负责提醒；现在由“${controller.primaryName ?? "另一台电脑"}”负责。` : controller.calendarOn && controller.supported ? (controller.mac ? "退出 Charter 后，由 Apple 日历提醒。" : "退出 Charter 后，由经典 Outlook 日历提醒。") : "开启后，Charter 运行时会按设置提醒。"}>
     <Switch ariaLabel="开启到期提醒" checked={controller.on} disabled={controller.busy || !controller.primary} onChange={(enabled) => {
       if (!enabled) { void controller.disable(); return; }

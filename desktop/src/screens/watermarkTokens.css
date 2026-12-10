@@ -1,3 +1,4 @@
+@layer base {
 .wm-tokens {
   position: relative;
   display: flex;
@@ -8,7 +9,7 @@
   min-height: 96px;
   padding: 10px;
   border: 2px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: var(--surface-sunken);
 }
 
@@ -21,7 +22,7 @@
   padding-right: 6px;
   border-radius: var(--r-input);
   font-size: var(--fs-small);
-  font-weight: 750;
+  font-weight: var(--fw-title);
   white-space: nowrap;
   user-select: none;
 }
@@ -60,7 +61,7 @@
   width: 20px;
   height: 22px;
   padding: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-pill);
   color: var(--muted);
 }
 .wm-token-remove:hover, .wm-token-remove:focus-visible {
@@ -71,9 +72,9 @@
 .wm-token-ghost {
   transform: rotate(-1deg) scale(1.03);
   position: fixed;
-  z-index: 1001;
+  z-index: calc(var(--z-popover) + 1);
   pointer-events: none;
-  filter: drop-shadow(0 10px 12px rgba(20, 40, 28, .2));
+  filter: drop-shadow(0 10px 12px var(--shadow-color));
 }
 .wm-token-ghost .wm-token-remove { visibility: hidden; }
 .wm-move-menu .prow { height: 36px; }
@@ -81,4 +82,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .wm-token-ghost { transform: none; }
+}
+
 }

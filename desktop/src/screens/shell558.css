@@ -1,3 +1,4 @@
+@layer base {
 /* 5.5.8：纵向滚动条淡入 120ms，停止后停留 700ms，再淡出 200ms。 */
 @property --scroll-thumb-alpha {
   syntax: "<number>";
@@ -10,12 +11,12 @@
 }
 
 .scrollbar-auto-hide {
-  transition: --scroll-thumb-alpha 200ms var(--ease);
+  transition: --scroll-thumb-alpha var(--standard) var(--ease);
 }
 
 .scrollbar-auto-hide.scrollbar-active {
   --scroll-thumb-alpha: 1;
-  transition-duration: 120ms;
+  transition-duration: var(--fast);
 }
 
 ::-webkit-scrollbar-thumb:vertical {
@@ -29,17 +30,17 @@
 
 .sidebar-logo-tip {
   position: fixed;
-  z-index: 10000;
+  z-index: var(--z-tooltip);
   max-width: 240px;
   padding: 6px 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-pill);
   background: var(--ink);
   color: var(--surface);
   box-shadow: var(--overlay);
   pointer-events: none;
   white-space: nowrap;
   font-size: var(--fs-small);
-  font-weight: 500;
+  font-weight: var(--fw-strong);
   line-height: 1.45;
   animation: sidebar-tip-in var(--fast) var(--ease) both;
 }
@@ -62,4 +63,6 @@
   .scrollbar-auto-hide,
   .scrollbar-auto-hide.scrollbar-active { transition: none; }
   .sidebar-logo-tip { animation: none; }
+}
+
 }

@@ -1,6 +1,7 @@
 import { Pill } from "../ui/kit";
 
-export const leftText = (n: number) => (n < 0 ? `已逾期 ${-n} 天` : n === 0 ? "今天" : `${n} 天后`);
+import { relativeDue } from "../domain/status";
+export const leftText = relativeDue;
 
 export function FilingDeadlinePill({ days }: { days: number }) {
   const text = leftText(days);

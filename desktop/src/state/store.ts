@@ -1,6 +1,7 @@
 // 应用状态与全部业务操作。移植自 Swift 版 AppStore 及其扩展。
 // 数据是不可变快照（immer），每次修改比较集合引用，只写回改动过的集合；撤销直接保存前后两份快照。
 
+import { setBadgeSource } from "../ui/badge";
 import { produce, type Draft } from "immer";
 import * as D from "../domain/day";
 import type { Day } from "../domain/day";
@@ -21,7 +22,7 @@ import {
   type DataSnapshot, CollectionSaveError, FolderStore, listSnapshots, makeSnapshot, needsDailySnapshot, restoreSnapshot, snapshotTitle,
 } from "../domain/folder";
 import {
-  normAppointment, normChange, normCompany, normDocument, normGroup, normHolding, normParty, normPerson, normRecord, normRequest, normSettings,
+  normAppointment, flagLostDates, normChange, normCompany, normDocument, normGroup, normHolding, normParty, normPerson, normRecord, normRequest, normSettings,
 } from "../domain/normalize";
 import { platform, type CalendarSyncResult, type CloudKind } from "../platform/platform";
 import { sha256File } from "../services/hash";
@@ -44,11 +45,11 @@ export interface Data {
   requests: DocumentRequest[];
   inbox: InboxItem[];
   trash: TrashEntry[];
-  /** 5.5：材料包发送记录 */
+  /** 5.5：文件包发送记录 */
   sends: SendRecord[];
 }
 export type Part = keyof Data;
-const partLabel: Partial<Record<Part, string>> = { companies: "公司", people: "人员", holdings: "持股", appointments: "任职", parties: "中介", documents: "文件", records: "事项", changes: "变更记录", groups: "集团", settings: "设置", library: "模板库", requests: "补件请求", inbox: "待整理", trash: "废纸篓", sends: "发送记录" };
+const partLabel: Partial<Record<Part, string>> = { companies: "公司", people: "人员", holdings: "持股", appointments: "任职", parties: "中介", documents: "文件", records: "事项", changes: "变更记录", groups: "品牌", settings: "设置", library: "模板库", requests: "补件请求", inbox: "待整理", trash: "废纸篓", sends: "文件包导出记录" };
 const parts: Part[] = ["companies", "people", "holdings", "appointments", "parties", "documents", "records", "changes", "groups", "settings", "library", "requests", "inbox", "trash", "sends"];
 const fileOf: Record<Exclude<Part, "library">, string> = {
   companies: "companies", people: "people", holdings: "holdings", appointments: "appointments", parties: "parties",
@@ -89,7 +90,7 @@ export interface ArchiveBatchOptions {
 export interface ImportItem {
   id: string; path: string; folderHint?: string; recognized: boolean; usedModel?: boolean;
   typeID?: string; owner?: NodeRef; newCompanyKey?: string; issueDate?: Day; expiryDate?: Day; include: boolean;
-  evidence: string[]; confidence: number; needsReview: boolean; typeUncertain: boolean; ownerUncertain: boolean; confirmed: boolean;
+  evidence: string[]; confidence: number; needsReview: boolean; typeUncertain: boolean; ownerUncertain: boolean; confirmed: boolean; typeConfirmed?: boolean; ownerConfirmed?: boolean;
   companyNameGuess?: string; jurisdiction?: string; registrationNumber?: string; incorporationDate?: Day; missing?: boolean; keepBoth?: boolean;
 }
 export interface CompanyDraft { key: string; name: string; jurisdiction: string; incorporationDate?: Day; registrationNumber: string; create: boolean }
@@ -106,7 +107,11 @@ export type ShareholderStatus =
 /** 5.5.6：关闭共用后这台电脑使用的日历名，避免和其他电脑的“Charter”日历互相覆盖。 */
 export const localCalendarName = "Charter（本机）";
 
+/** 5.6：文件范围只剩“需要 / 不适用”。旧的不在范围、不适用 → 不适用；我负责、中介保管、待确认 → 需要。读取时换算，不改写原数据。 */
+export const simpleCustody = (c?: Custody): Custody | undefined => (c === undefined ? undefined : c === "outOfScope" || c === "na" ? "na" : "mine");
+
 export class Store {
+  private _badgeHook = setBadgeSource(() => this.data?.library?.jurisdictions ?? []);
   data: Data = emptyData();
   folder: FolderStore;
   today: Day = D.today();
@@ -313,6 +318,9 @@ export class Store {
         settings: normSettings(await f.load<any>("settings")),
         groups: rawGroups ? rawGroups.map(normGroup) : legacyGroups(companies, holdings, this.today, uuid),
       };
+      // rc.10（P0）：旧版本弄丢的日期只标记“日期缺失 · 请补填”，不自动补
+      next.appointments = flagLostDates(next.appointments);
+      next.holdings = flagLostDates(next.holdings);
       const modified = await f.modificationDates();
       if (gen !== this.loadGeneration) return;
       this.data = next;
@@ -326,6 +334,7 @@ export class Store {
         await this.persist(["settings"]);
       }
       if (!rawGroups && next.groups.length) await this.persist(["groups"]);
+      this.applyDuePendingChanges();
       this.afterChange();
       void this.afterLoad();
     } catch (e) {
@@ -357,7 +366,7 @@ export class Store {
     this.today = today;
     const changed = Object.keys(now).some((k) => now[k] !== this.lastLoaded[k]);
     if (changed) await this.load();
-    else if (dayChanged) this.afterChange();
+    else if (dayChanged) { this.applyDuePendingChanges(); this.afterChange(); }
   }
 
   /** 把这些集合写回文件夹（按顺序排队，不会交错写入）。 */
@@ -639,13 +648,15 @@ export class Store {
 
   // MARK: 查询
 
-  company = (id?: string | null) => (id ? this.data.companies.find((c) => c.id === id) : undefined);
-  person = (id?: string | null) => (id ? this.data.people.find((p) => p.id === id) : undefined);
-  party = (id?: string | null) => (id ? this.data.parties.find((p) => p.id === id) : undefined);
+  // 5.6.0 RC（性能）：按 id 查找走缓存索引，避免每个节点都线性扫描整张表
+  private index<T extends { id: string }>(key: string, list: T[]): Map<string, T> { return this.cached(`idx:${key}`, [list], () => new Map(list.map((x) => [x.id, x]))); }
+  company = (id?: string | null) => (id ? this.index("companies", this.data.companies).get(id) : undefined);
+  person = (id?: string | null) => (id ? this.index("people", this.data.people).get(id) : undefined);
+  party = (id?: string | null) => (id ? this.index("parties", this.data.parties).get(id) : undefined);
   docType = (id?: string | null): DocumentType | undefined => (id ? this.typeIndex().get(id) : undefined);
   jurisdiction = (code: string): Jurisdiction | undefined => this.data.library.jurisdictions.find((j) => j.code === code);
   jurisdictionName = (code: string) => this.jurisdiction(code)?.name ?? code;
-  group = (id?: string | null) => (id ? this.data.groups.find((g) => g.id === id) : undefined);
+  group = (id?: string | null) => (id ? this.index("groups", this.data.groups).get(id) : undefined);
 
   private typeIndex() {
     return this.cached("types", [this.data.library.documentTypes], () => new Map(this.data.library.documentTypes.map((t) => [t.id, t])));
@@ -975,6 +986,7 @@ export class Store {
     this.commit((d) => { const i = d.people.findIndex((x) => x.id === p.id); if (i >= 0) d.people[i] = p as any; else d.people.push(p as any); });
   }
   upsertAppointment(a: Appointment) {
+    if (a.from && a.fromNeedsReview) { a = { ...a }; delete a.fromNeedsReview; }
     this.commit((d) => { const i = d.appointments.findIndex((x) => x.id === a.id); if (i >= 0) d.appointments[i] = a as any; else d.appointments.push(a as any); });
   }
   upsertParty(p: Party) {
@@ -1096,7 +1108,7 @@ export class Store {
       const it = this.itemFrom(id, mine);
       const set = a.custody?.[id] ?? (a.marks[id] ? custodyFromMark(a.marks[id]) : undefined);
       return { ...it, note: a.notes[id] ?? "", isExtra: !templ.has(id), suggested: templ.has(id),
-        custody: set ?? (it.document ? "mine" : "pending"), explicit: !!set };
+        custody: simpleCustody(set) ?? "mine", explicit: !!set };
     });
   }
 
@@ -1114,10 +1126,10 @@ export class Store {
     return { typeID: id, type: this.docType(id), document: current, olderVersions: versions.filter((d) => !!d.supersededBy).length, copies: others.length, others, state };
   }
 
-  /** 是否设置过材料范围（含 4.x 旧标记）。没设置过时界面显示“未配置材料范围”，不显示百分比。 */
-  scopeConfigured(owner: NodeRef): boolean {
-    if (owner.kind === "company") { const a = this.company(owner.id)?.archive; return !!a && (Object.keys(a.custody ?? {}).length > 0 || Object.keys(a.marks).length > 0); }
-    return Object.keys(this.person(owner.id)?.archive?.custody ?? {}).length > 0;
+  /** 是否设置过文件范围（含 4.x 旧标记）。没设置过时界面显示“未设置文件范围”，不显示百分比。 */
+  scopeConfigured(_owner: NodeRef): boolean {
+    // 5.6：常备文件按法域默认生效，不再需要先“设置范围”。
+    return true;
   }
   /** 公司“档案 x/y”与完整度：只算“我负责”。 */
   companyCounts(c: Company) { return archiveCounts(this.archive(c), this.scopeConfigured(ref("company", c.id))); }
@@ -1156,7 +1168,7 @@ export class Store {
       return ids.map((id) => {
         const it = this.itemFrom(id, mine);
         const set = p?.archive?.custody?.[id];
-        const custody: Custody = set ?? (it.document ? "mine" : "pending");
+        const custody: Custody = simpleCustody(set) ?? (it.document || sug.has(id) ? "mine" : "na");
         return { ...it, note: p?.archive?.notes?.[id] ?? "", isExtra: false, suggested: sug.has(id), custody, explicit: !!set, required: custody === "mine" };
       });
     });
@@ -1165,8 +1177,10 @@ export class Store {
   /** 批量设置保管范围。custody = null 表示清除（回到默认）。可撤销。 */
   setCustody(owners: NodeRef[], typeIDs: string[], custody: Custody | null) {
     if (!owners.length || !typeIDs.length) return;
-    const label = custody ? custodyLabel[custody] : "默认";
-    return this.performUndoable("设置材料范围", `已把 ${owners.length > 1 ? `${owners.length} 个对象的` : ""}${typeIDs.length} 个条目设为“${label}”。`, (d) => {
+    // rc.10：提示文字只用“需要 / 不适用或不归我保管”
+    const n = `${owners.length > 1 ? `${owners.length} 个对象的` : ""}${typeIDs.length > 1 ? `${typeIDs.length} 项` : ""}`;
+    const msg = !custody || custody === "mine" ? `已恢复为需要${n ? `（${n}）` : ""}。` : custody === "na" ? `已设为不适用或不归我保管${n ? `（${n}）` : ""}。` : `已把 ${n || "1 项"}设为“${custodyLabel[custody]}”。`;
+    return this.performUndoable("设置文件范围", msg, (d) => {
       for (const o of owners) {
         if (o.kind === "company") {
           const c = d.companies.find((x) => x.id === o.id); if (!c) continue;
@@ -1201,7 +1215,7 @@ export class Store {
   applyScope(owners: NodeRef[], plan: Record<string, Custody>) {
     const ch = this.scopeChanges(owners, plan);
     if (!ch.length) return;
-    return this.performUndoable("应用材料范围", `已更新 ${new Set(ch.map((x) => refKey(x.owner))).size} 个对象的 ${ch.length} 处材料范围。`, (d) => {
+    return this.performUndoable("应用文件范围", `已更新 ${new Set(ch.map((x) => refKey(x.owner))).size} 个对象的 ${ch.length} 处文件范围。`, (d) => {
       for (const x of ch) {
         if (x.owner.kind === "company") {
           const c = d.companies.find((y) => y.id === x.owner.id); if (!c) continue;
@@ -1264,7 +1278,7 @@ export class Store {
         o.links = (o.links ?? []).filter((l) => !keep.includes(l)) as any;
       }
     }, { label: "改用新版作为依据" });
-    this.showToast("已改用新版作为依据，核实状态保持不变。");
+    this.showToast("已改用新版作为依据。");
   }
   setLinks(docID: string, links: EvidenceLink[]) {
     this.commit((d) => { const x = d.documents.find((y) => y.id === docID); if (!x) return; x.links = links as any; delete x.relatedCompanyID; }, { label: "证据关联" });
@@ -1344,13 +1358,13 @@ export class Store {
     return [...count.keys()].sort((a, b) => count.get(b)! - count.get(a)! || first.get(a)! - first.get(b)!);
   }
 
-  // MARK: 集团
+  // MARK: 品牌
 
   rowsOf(g: CorporateGroup, day?: Day): GroupRow[] {
     const dd = day ?? this.today;
     return this.cached(`rows:${g.id}:${dd}`, [g, this.data.holdings, this.data.companies], () => groupRows(g, this.data.holdings, this.data.companies, dd));
   }
-  companyIDsIn = (g: CorporateGroup, day?: Day) => new Set(this.rowsOf(g, day).map((r) => r.companyID));
+  companyIDsIn = (g: CorporateGroup, day?: Day): Set<string> => { const rows = this.rowsOf(g, day); return this.cached(`ids:${g.id}:${day ?? this.today}`, [rows], () => new Set(rows.map((r) => r.companyID))); };
   groupsContaining = (companyID: string) => this.data.groups.filter((g) => this.companyIDsIn(g).has(companyID));
   get ungroupedCompanies(): Company[] {
     return this.cached("ungrouped", [this.data.groups, this.data.companies, this.data.holdings, this.today], () => {
@@ -1388,7 +1402,7 @@ export class Store {
   get attentionPersonalCount() { return this.documentsNeedingAttention.filter((d) => d.owner.kind === "person").length; }
   filterName(filter: string | null) {
     if (!filter) return "全部公司";
-    if (filter === ungrouped) return "未归入集团";
+    if (filter === ungrouped) return "未归入品牌";
     return this.group(filter)?.name ?? "全部公司";
   }
   topLabel = (g: CorporateGroup) => g.tops.map((t) => this.nameOf(t)).join("、");
@@ -1415,7 +1429,7 @@ export class Store {
 
   membership(companyID: string, g: CorporateGroup): GroupMembership { return membershipOf(companyID, g, this.rowsOf(g)); }
 
-  /** 移出集团：手动加入的直接去掉；股权推导出来的记为“已排除”。返回结果说明。 */
+  /** 移出品牌：手动加入的直接去掉；股权推导出来的记为“已排除”。返回结果说明。 */
   moveOut(companyID: string, groupID: string): string {
     const g0 = this.group(groupID);
     if (!g0) return "";
@@ -1429,7 +1443,7 @@ export class Store {
     });
     const rest = this.groupsContaining(companyID).map((x) => x.name);
     const base = `已从${latinPad(g0.name)}移出`;
-    return rest.length ? base + "，仍属于" + rest.join("、") : base + "，现在不属于任何集团";
+    return rest.length ? base + "，仍属于" + rest.join("、") : base + "，现在不属于任何品牌";
   }
 
   restoreToGroup(companyID: string, groupID: string) {
@@ -1443,7 +1457,7 @@ export class Store {
     const m = this.membership(companyID, g);
     switch (m.kind) {
       case "top": return `你把它设为${latinPad(g.name)}的顶层`;
-      case "manual": return "你手动加入，还没连上集团里的持股关系";
+      case "manual": return "你手动加入，还没连上品牌里的持股关系";
       case "excluded": return `股权能推导到，但你把它排除在${latinPad(g.name)}之外`;
       case "none": return `不在${latinPadStart(g.name)}`;
       case "derived":
@@ -1475,7 +1489,7 @@ export class Store {
 
   // MARK: Charter 4
 
-  /** 公司所属品牌（第一个包含它的集团）；共用公司返回 undefined。 */
+  /** 公司所属品牌（第一个包含它的品牌）；共用公司返回 undefined。 */
   brandOf = (companyID: string): CorporateGroup | undefined => this.groupsContaining(companyID)[0];
   brandColor = (g?: CorporateGroup | null): string => {
     if (!g) return "#9A9AA3";
@@ -1489,7 +1503,11 @@ export class Store {
   createCompanyFull(args: {
     name: string; jurisdiction: string; groupID?: string; partyID?: string; percent: number;
     holder: { kind: "existing"; ref: NodeRef } | { kind: "newCompany"; name: string; jurisdiction: string; entityForm?: string } | { kind: "newPerson"; name: string } | null;
+    extraHolders?: { ref?: NodeRef; newPersonName?: string; percent: number }[];
     directors: string[]; incorporationDate?: Day; registrationNumber?: string; entityForm?: string;
+    /** rc.8（P1-1）：董事 / 股东的起始日，与成立日分开；未提供 = 未知（不再自动取成立日） */ directorsFrom?: Day; holdersFrom?: Day;
+    /** 5.6：每个人可以同时担任多个职务；没有时按董事处理。 */
+    roles?: Record<string, string[]>;
   }): Company {
     const draft = this.newCompanyDraft(args.name.trim(), args.jurisdiction);
     const c: Company = { ...draft, entityForm: args.entityForm ?? draft.entityForm, defaultPartyID: args.partyID,
@@ -1505,12 +1523,19 @@ export class Store {
       } else if (h?.kind === "newPerson") {
         const pp = newPerson(h.name.trim()); d.people.push(pp as any); holder = ref("person", pp.id);
       }
-      if (holder) d.holdings.push({ id: uuid(), holder, companyID: c.id, percent: args.percent, shares: "", shareClass: "", isNominee: false, from: args.incorporationDate, recordedOn: this.today, verified: false } as any);
+      if (holder) d.holdings.push({ id: uuid(), holder, companyID: c.id, percent: args.percent, shares: "", shareClass: "", isNominee: false, from: args.holdersFrom, recordedOn: this.today, verified: false } as any);
+      for (const x of args.extraHolders ?? []) {
+        let r = x.ref ?? null;
+        if (!r && x.newPersonName?.trim()) { const pp = newPerson(x.newPersonName.trim()); d.people.push(pp as any); r = ref("person", pp.id); }
+        if (r && x.percent > 0) d.holdings.push({ id: uuid(), holder: r, companyID: c.id, percent: x.percent, shares: "", shareClass: "", isNominee: false, from: args.holdersFrom, recordedOn: this.today, verified: false } as any);
+      }
       for (const raw of args.directors) {
         const name = raw.trim(); if (!name) continue;
         let p = d.people.find((x) => x.name === name || x.aliases.includes(name));
         if (!p) { const np = newPerson(name); d.people.push(np as any); p = d.people[d.people.length - 1]; }
-        d.appointments.push({ id: uuid(), personID: p.id, companyID: c.id, title: "董事", roleID: "common.director", from: args.incorporationDate, recordedOn: this.today, verified: false } as any);
+        const titles = args.roles?.[name]?.length ? args.roles[name] : ["董事"];
+        for (const title of titles)
+          d.appointments.push({ id: uuid(), personID: p.id, companyID: c.id, title, ...(title === "董事" ? { roleID: "common.director" } : {}), from: args.directorsFrom, recordedOn: this.today, verified: false } as any);
       }
       if (args.groupID) {
         const g = d.groups.find((x) => x.id === args.groupID);
@@ -1519,7 +1544,9 @@ export class Store {
           if (!reach.includes(c.id)) g.extraCompanyIDs.push(c.id);
         }
       }
-      d.changes.push({ id: uuid(), companyID: c.id, kind: "other", effectiveOn: args.incorporationDate ?? this.today, recordedOn: this.today, summary: "在 Charter 中建立" } as any);
+      // rc.8（P1-1）：“在 Charter 中建立”记在录入当天；成立日单独一条“公司成立”
+      d.changes.push({ id: uuid(), companyID: c.id, kind: "other", effectiveOn: this.today, recordedOn: this.today, summary: "在 Charter 中建立" } as any);
+      if (args.incorporationDate) d.changes.push({ id: uuid(), companyID: c.id, kind: "other", effectiveOn: args.incorporationDate, recordedOn: this.today, summary: "公司成立", backfill: true } as any);
     }, { label: `新建 ${c.name}` });
     return c;
   }
@@ -1530,11 +1557,17 @@ export class Store {
     const effectiveOn = opts.effectiveOn ?? (opts.effectiveUnknown ? (opts.asOf ?? this.today) : this.today);
     const change: ChangeRecord = { id: uuid(), companyID, kind, effectiveOn, recordedOn: this.today, summary,
       ...(opts.backfill ? { backfill: true } : {}), ...(opts.effectiveUnknown ? { effectiveUnknown: true } : {}), ...(opts.asOf ? { asOf: opts.asOf } : {}),
-      ...(opts.evidence ? { evidenceDocumentID: opts.evidence.documentID } : {}) };
+      ...(opts.evidence ? { evidenceDocumentID: opts.evidence.documentID } : {}),
+      ...(opts.correction ? { correction: true } : {}), ...(opts.pending ? { pending: opts.pending } : {}) };
+    const beforeH = new Map(this.data.holdings.map((h) => [h.id, `${h.from}|${h.to}`]));
+    const beforeA = new Map(this.data.appointments.map((a) => [a.id, `${a.from}|${a.to}`]));
     const { undoID } = this.commit((d) => {
       fn(d);
+      const hs = d.holdings.filter((h) => beforeH.get(h.id) !== `${h.from}|${h.to}`).map((h) => h.id);
+      const as = d.appointments.filter((a) => beforeA.get(a.id) !== `${a.from}|${a.to}`).map((a) => a.id);
+      if (hs.length || as.length) change.links = { holdings: hs, appointments: as };
       d.changes.push(change as any);
-      const affected = opts.backfill ? [] : this.affectedCategories(kind);
+      const affected = opts.backfill || opts.correction ? [] : this.affectedCategories(kind);
       for (const doc of d.documents) {
         if (sameRef(doc.owner, ref("company", companyID)) && !doc.supersededBy) {
           const t = this.docType(doc.typeID);
@@ -1542,10 +1575,46 @@ export class Store {
         }
       }
     }, { label });
-    const events = this.company(companyID) && !opts.backfill && !opts.effectiveUnknown ? this.eventRules(kind, this.company(companyID)!, effectiveOn) : [];
+    const events = this.company(companyID) && !opts.backfill && !opts.correction && !opts.effectiveUnknown ? this.eventRules(kind, this.company(companyID)!, effectiveOn) : [];
     const tail = opts.backfill ? "，按补录处理，不生成提醒" : events.length ? `，并加入到期：${events.map(([r]) => r.name).join("、")}` : "";
-    this.showToast(`${summary}。已记入变更历史${tail}。`, undoID ? () => this.undoID(undoID) : undefined);
+    const future = opts.pending ? `，${effectiveOn} 生效，之前公司页仍显示现状` : "";
+    const msg = opts.correction ? `已更正：${summary}。不生成申报；如果这是一次正式变更，请用“记一次变更”。` : `${summary}。已记入变更历史${future}${tail}。`;
+    this.showToast(msg, undoID ? () => this.undoID(undoID) : undefined);
     return change.id;
+  }
+
+  /** 5.6 记一次变更：一次写入数据、变更历史、需更新的文件与申报事项。可撤销。 */
+  recordStructuredChange(companyID: string, kind: ChangeKind, effectiveOn: Day, summary: string, fn: (d: Draft<Data>) => void, evidence?: Evidence, pending?: ChangeRecord["pending"]) {
+    return this.editWithHistory("记一次变更", companyID, kind, summary, fn, { effectiveOn, ...(evidence ? { evidence } : {}), ...(pending ? { pending } : {}) });
+  }
+  /** beta.10：把已到生效日的未来变更写入公司。载入和跨日时调用。返回写入的条数。 */
+  applyDuePendingChanges(): number {
+    const due = this.data.changes.filter((ch) => ch.pending && !ch.appliedOn && ch.effectiveOn <= this.today);
+    if (!due.length) return 0;
+    this.commit((d) => {
+      for (const ch of due) {
+        const x = d.companies.find((y) => y.id === ch.companyID); const rec = d.changes.find((y) => y.id === ch.id);
+        if (!x || !rec || !ch.pending) continue;
+        const { field, value } = ch.pending;
+        if (field === "name" && x.name !== value) { if (!x.formerNames.includes(x.name)) x.formerNames.push(x.name); x.name = String(value); }
+        else if (field === "defaultPartyID") x.defaultPartyID = (value as string) || undefined;
+        else (x as any)[field] = value;
+        rec.appliedOn = this.today;
+      }
+    }, { label: "未来变更生效" });
+    return due.length;
+  }
+  /** beta.10：文件包导出后，用户确认已经发出去。 */
+  markPacketSent(id: string, day: Day = this.today) {
+    this.commit((d) => { const r = d.sends.find((x) => x.id === id); if (r) r.sentOn = day; }, { label: "标为已发送" });
+    this.showToast("已标为已发送。");
+  }
+  /** 还没生效的未来变更（公司页用来提示“X 月 X 日起改为…”）。 */
+  pendingChanges(companyID: string) { return this.data.changes.filter((ch) => ch.companyID === companyID && ch.pending && !ch.appliedOn); }
+  /** 预览这次变更会生成的申报事项。 */
+  previewChangeEvents(kind: ChangeKind, companyID: string, effectiveOn: Day): { name: string; due: Day }[] {
+    const c = this.company(companyID);
+    return c ? this.eventRules(kind, c, effectiveOn).map(([r, due]) => ({ name: r.name, due })) : [];
   }
 
   /** 改基本信息。只有名称、地址、编号、状态等有法律意义的字段记入历史。 */
@@ -1559,7 +1628,7 @@ export class Store {
       if (!x) return;
       if (key === "name" && old) x.formerNames = [...x.formerNames, old as string];
       (x as any)[key] = value;
-    });
+    }, { correction: true });
   }
 
   addShareholderInline(companyID: string, holder: { kind: "existing"; ref: NodeRef } | { kind: "newPerson"; name: string } | { kind: "newCompany"; name: string; jurisdiction: string }, percent: number) {
@@ -1628,8 +1697,15 @@ export class Store {
     const person = existing ?? newPerson(n);
     this.editWithHistory("添加董事或高管", companyID, "directorChange", `${n} 就任${title}`, (d) => {
       if (!existing) d.people.push(person as any);
-      d.appointments.push({ id: uuid(), personID: person.id, companyID, title, from: this.today } as any);
+      d.appointments.push({ id: uuid(), personID: person.id, companyID, title, from: this.today, recordedOn: this.today, verified: false } as any);
     });
+  }
+
+  /** 5.6：就地更正任职（写法、职务、日期），不记为变更、不生成申报。 */
+  editAppointment(a: Appointment, patch: Partial<Pick<Appointment, "title" | "roleID" | "from" | "to">>) {
+    const keys = Object.keys(patch) as (keyof typeof patch)[];
+    if (!keys.some((k) => (a as any)[k] !== patch[k])) return;
+    this.commit((d) => { const x = d.appointments.find((y) => y.id === a.id); if (x) Object.assign(x, patch); }, { label: "更正任职", toast: "已更新任职。" });
   }
 
   endAppointment(a: Appointment) {
@@ -1649,8 +1725,12 @@ export class Store {
       const x = d.changes.find((y) => y.id === changeID);
       if (x) x.effectiveOn = day;
       if (!c.companyID) return;
-      for (const h of d.holdings) if (h.companyID === c.companyID) { if (h.from === old && c.recordedOn === old) h.from = day; if (h.to === old && c.recordedOn === old) h.to = day; }
-      for (const a of d.appointments) if (a.companyID === c.companyID) { if (a.from === old && c.recordedOn === old) a.from = day; if (a.to === old && c.recordedOn === old) a.to = day; }
+      // beta.10：只改这笔变更实际关联的记录。旧数据没有关联时，只按变更类型找同一天录入的记录。
+      const hIDs = c.links ? new Set(c.links.holdings) : null, aIDs = c.links ? new Set(c.links.appointments) : null;
+      const legacyH = !c.links && c.kind === "shareholderChange" && c.recordedOn === old;
+      const legacyA = !c.links && c.kind === "directorChange" && c.recordedOn === old;
+      for (const h of d.holdings) if (h.companyID === c.companyID && (hIDs ? hIDs.has(h.id) : legacyH)) { if (h.from === old) h.from = day; if (h.to === old) h.to = day; }
+      for (const a of d.appointments) if (a.companyID === c.companyID && (aIDs ? aIDs.has(a.id) : legacyA)) { if (a.from === old) a.from = day; if (a.to === old) a.to = day; }
     }, { label: "修改生效日期" });
   }
 
@@ -1659,7 +1739,7 @@ export class Store {
   /** 默认的录入性质：生效日期早于 30 天或未知 → 补录。 */
   defaultBackfill = (effectiveOn?: Day) => !effectiveOn || D.daysBetween(effectiveOn, this.today) > 30;
 
-  /** 新建公司（内联或表单）：法域必须明确给出；可指定实体类型和集团（空 = 不分组）。 */
+  /** 新建公司（内联或表单）：法域必须明确给出；可指定实体类型和品牌（空 = 不分组）。 */
   private draftCompany(n: NewEntity): Company {
     const c = this.newCompanyDraft(n.name.trim(), n.jurisdiction);
     if (n.entityForm !== undefined) c.entityForm = n.entityForm;
@@ -1717,14 +1797,15 @@ export class Store {
     const list = kind === "holding" ? this.data.holdings : this.data.appointments;
     const cur = list.find((x) => x.id === id);
     if (!cur) return;
-    if (patch.verified && !(patch.evidence ?? cur.evidence)) { this.showToast("先关联依据文件，才能标为已核实。", undefined, "", "failure"); return; }
+    if (patch.verified && !(patch.evidence ?? cur.evidence)) { this.showToast("先关联依据文件。", undefined, "", "failure"); return; }
     this.commit((d) => {
       const x = (kind === "holding" ? d.holdings : d.appointments).find((y) => y.id === id) as any;
       if (!x) return;
       for (const [k, v] of Object.entries(patch)) { if (v === null) delete x[k]; else if (v !== undefined) x[k] = v; }
       if (patch.evidence === null) x.verified = false;
       if (patch.verified !== undefined || patch.evidence !== undefined) delete x.migrated;
-    }, { label, toast: patch.verified ? "已标为已核实。" : patch.verified === false ? "已标为待核实。" : `${label}。` });
+      if ((patch as { from?: unknown }).from !== undefined) delete x.fromNeedsReview;
+    }, { label, toast: `${label}。` });
   }
 
   /** 改职务的角色（法域角色表）。职务名跟着变，可撤销。 */
@@ -1734,29 +1815,34 @@ export class Store {
     this.commit((d) => { const x = d.appointments.find((y) => y.id === a.id); if (x) { x.roleID = roleID; x.title = r.name; } }, { label: "修改职务", toast: `职务改为${r.name}。` });
   }
 
-  /** 待核实的股权和任职（当前有效的）。 */
+  /** 缺依据的股权和任职（当前有效的）。 */
+  /** rc.11：依据有效 = 关联的文件现在仍在档案里（编号失效、已删除的不算） */
+  hasEvidence(p: { evidence?: { documentID: string } }): boolean {
+    const id = p.evidence?.documentID;
+    return !!id && this.index("documents", this.data.documents).has(id);
+  }
   get unverified(): { kind: "holding" | "appointment"; item: Holding | Appointment }[] {
-    return this.cached("unverified", [this.data.holdings, this.data.appointments, this.today], () => [
-      ...this.data.holdings.filter((h) => !h.verified && isActiveOn(h, this.today)).map((item) => ({ kind: "holding" as const, item })),
-      ...this.data.appointments.filter((a) => !a.verified && isActiveOn(a, this.today)).map((item) => ({ kind: "appointment" as const, item })),
+    return this.cached("unverified", [this.data.holdings, this.data.appointments, this.data.documents, this.today], () => [
+      ...this.data.holdings.filter((h) => !this.hasEvidence(h) && isActiveOn(h, this.today)).map((item) => ({ kind: "holding" as const, item })),
+      ...this.data.appointments.filter((a) => !this.hasEvidence(a) && isActiveOn(a, this.today)).map((item) => ({ kind: "appointment" as const, item })),
     ]);
   }
 
-  /** 公司所属集团的增减（点标签就地改）。 */
+  /** 公司所属品牌的增减（点标签就地改）。 */
   toggleCompanyGroup(companyID: string, groupID: string | null) {
     const name = this.company(companyID)?.name ?? "";
     if (groupID === null) {
       const gs = this.groupsContaining(companyID);
       if (!gs.length) return;
-      const u = this.undoable("移出所有集团", () => { for (const g of gs) this.moveOut(companyID, g.id); });
-      this.showToast(`${name} 现在不属于任何集团。`, u ? () => this.undoID(u) : undefined);
+      const u = this.undoable("移出所有品牌", () => { for (const g of gs) this.moveOut(companyID, g.id); });
+      this.showToast(`${name} 现在不属于任何品牌。`, u ? () => this.undoID(u) : undefined);
       return;
     }
     const g = this.group(groupID);
     if (!g) return;
     const inside = this.companyIDsIn(g).has(companyID);
     let msg = "";
-    const u = this.undoable(inside ? "移出集团" : "加入集团", () => { if (inside) msg = this.moveOut(companyID, groupID); else { this.addToGroup(companyID, groupID); msg = `已加入${latinPad(g.name)}`; } });
+    const u = this.undoable(inside ? "移出品牌" : "加入品牌", () => { if (inside) msg = this.moveOut(companyID, groupID); else { this.addToGroup(companyID, groupID); msg = `已加入${latinPad(g.name)}`; } });
     this.showToast(msg + "。", u ? () => this.undoID(u) : undefined);
   }
 
@@ -2065,9 +2151,9 @@ export class Store {
     const sh = this.directShareholders(c.id, dd);
     lines.push("直接股东：" + (sh.length ? sh.map((h) => this.holdingText(h)).join("；") : "未录入"));
     const b = this.breakdownOf(c.id, dd);
-    if (b.owners.length || b.unknown > 0.005) lines.push("最终受益（穿透）：" + this.breakdownLines(b).join("；"));
+    if (b.owners.length || b.unknown > 0.005) lines.push("间接持有（穿透计算）：" + this.breakdownLines(b).join("；"));
     const gs = this.groupsContaining(c.id);
-    if (gs.length) lines.push(`所属集团：${gs.map((g) => g.name).join("、")}`);
+    if (gs.length) lines.push(`所属品牌：${gs.map((g) => g.name).join("、")}`);
     for (const item of this.chainsFromTops(c.id, dd).slice(0, 4)) lines.push(`持股链条（${item.group.name}）：${this.chainText(item.chain)}`);
     lines.push(`（以上信息截至 ${D.long(dd)}，摘自 Charter 档案）`);
     return lines.join("\n");
@@ -2092,7 +2178,7 @@ export class Store {
     const direct = d.holdings.filter((h) => sameRef(h.holder, r) && isActiveOn(h, this.today)).sort((a, b) => b.percent - a.percent);
     sections.push(["直接持股", direct.map((h) => `${cn(h.companyID)} ${percentLabel(h.percent)}` + (h.isNominee ? `（名义股东，代${h.beneficialOwner ? this.nameOf(h.beneficialOwner) : "他人"}持有）` : ""))]);
     const held = d.holdings.filter((h) => h.isNominee && sameRef(h.beneficialOwner, r) && isActiveOn(h, this.today));
-    sections.push(["穿透后持有", portfolio(r, d.companies, d.holdings, this.today).map((item) => {
+    sections.push(["间接持有", portfolio(r, d.companies, d.holdings, this.today).map((item) => {
       let t = `${item.company.name} ${percentLabel(item.percent)}`;
       if (item.viaNominee) {
         const here = held.filter((h) => h.companyID === item.company.id);
@@ -2447,9 +2533,9 @@ export class Store {
 
   get clearSummaryLines(): string[] {
     const d = this.data;
-    return [["公司", d.companies.length, "家"], ["集团", d.groups.length, "个"], ["人员", d.people.length, "人"], ["任职记录", d.appointments.length, "条"],
+    return [["公司", d.companies.length, "家"], ["品牌", d.groups.length, "个"], ["人员", d.people.length, "人"], ["任职记录", d.appointments.length, "条"],
       ["持股记录", d.holdings.length, "条"], ["文件（记录和已归档的文件本身）", d.documents.length, "份"], ["中介", d.parties.length, "个"],
-      ["合规事项和交办记录", d.records.length, "条"], ["变更记录", d.changes.length, "条"], ["材料包发送记录", d.sends.length, "条"]].map(([a, b, c]) => `${a}：${b} ${c}`);
+      ["合规事项和交办记录", d.records.length, "条"], ["变更记录", d.changes.length, "条"], ["文件包导出记录", d.sends.length, "条"]].map(([a, b, c]) => `${a}：${b} ${c}`);
   }
 
   async clearAllData() {
@@ -2506,7 +2592,7 @@ export { snapshotTitle, refKey, hasFile, isMember, excludedSet, percentLabel };
 
 
 /** 4.4 录入性质与出处。 */
-export interface EntryNature { backfill?: boolean; effectiveOn?: Day; effectiveUnknown?: boolean; asOf?: Day; evidence?: Evidence }
+export interface EntryNature { correction?: boolean; pending?: ChangeRecord["pending"]; backfill?: boolean; effectiveOn?: Day; effectiveUnknown?: boolean; asOf?: Day; evidence?: Evidence }
 export interface NewEntity { name: string; jurisdiction: string; entityForm?: string; groupID?: string }
 export interface HoldingEntry {
   companyID: string; percent: number; isNominee?: boolean; roleID?: string;

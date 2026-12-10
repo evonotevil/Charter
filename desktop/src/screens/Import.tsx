@@ -17,7 +17,7 @@ import { Icon } from "../ui/Icon";
 import { Button, Checkbox, DateField, FormGroup, Modal, Pill, SelectField, SheetScaffold, Spinner, TextField } from "../ui/kit";
 import { PurposeReadinessAction, computeReadiness, versionNotice } from "./common";
 import { ProgressBar } from "../ui/kit";
-import { applyInboxChoiceToImport, inboxItemLookup, inboxLinksForImport } from "../state/lifecycle";
+import { applyInboxChoiceToImport, inboxItemLookup, inboxLinksForImport, typeForJurisdiction } from "../state/lifecycle";
 import { ArchiveSuccessMark } from "./ArchiveSuccessMark";
 import "./archiveResult.css";
 import "./importReview.css";
@@ -218,9 +218,37 @@ export function ImportView({ paths, resume, context, onClose }: { paths: string[
     if (its.length && !finished.current) store.savePendingImport(draftOf(its, ds));
   }
 
+  // rc.11（P1）：文件类型跟着归属公司的法域走（含向导里新建的公司）。识别出的类型不属于这个法域时换成同类别的类型；
+  // 找不到就清空，让这一行显示“请选择类型”并计入待确认。用户在这里亲手选过的类型（typeConfirmed）不改。
+  useEffect(() => {
+    setItems((list) => {
+      let changed = false;
+      const next = list.map((i) => {
+        if (i.typeConfirmed || !i.typeID) return i;
+        const j = i.owner?.kind === "company" ? store.company(i.owner.id)?.jurisdiction : i.newCompanyKey ? drafts.find((d) => d.key === i.newCompanyKey)?.jurisdiction : undefined;
+        if (!j) return i;
+        const r = typeForJurisdiction(store, i.typeID, j);
+        if (!r.changed || r.typeID === i.typeID) return i;
+        changed = true;
+        return { ...i, typeID: r.typeID, typeUncertain: !r.typeID || i.typeUncertain };
+      });
+      return changed ? next : list;
+    });
+  }, [items, drafts, store]);
   const update = (id: string, patch: Partial<ImportItem>) => setItems((list) => list.map((x) => (x.id === id ? { ...x, ...patch } : x)));
-  const ready = (i: ImportItem) => i.include && !!i.typeID && (!!i.owner || (!!i.newCompanyKey && drafts.some((d) => d.key === i.newCompanyKey && d.create)));
-  const resolved = (i: ImportItem) => !i.include || (ready(i) && (!i.needsReview || i.confirmed));
+  // rc.11：类型必须与归属匹配（个人 / 公司，公司还要符合法域），否则这一行显示“请选择类型”，也算待确认
+  const typeOK = (i: ImportItem) => {
+    const t = i.typeID ? store.docType(i.typeID) : undefined;
+    if (!t) return false;
+    const kind = i.owner?.kind ?? (i.newCompanyKey ? "company" : undefined);
+    if (kind && t.owner !== kind) return false;
+    const j = i.owner?.kind === "company" ? store.company(i.owner.id)?.jurisdiction : i.newCompanyKey ? drafts.find((d) => d.key === i.newCompanyKey)?.jurisdiction : undefined;
+    return !j || t.owner !== "company" || !t.jurisdictions.length || t.jurisdictions.includes(j);
+  };
+  const ready = (i: ImportItem) => i.include && typeOK(i) && (!!i.owner || (!!i.newCompanyKey && drafts.some((d) => d.key === i.newCompanyKey && d.create)));
+  // beta.10：按字段确认。改了类型不代表确认了归属；归属提示要单独处理。
+  const fieldsOK = (i: ImportItem) => ((!i.typeUncertain || !!i.typeConfirmed) && (!i.ownerUncertain || !!i.ownerConfirmed));
+  const resolved = (i: ImportItem) => !i.include || (ready(i) && (!i.needsReview || fieldsOK(i)));
   const replaced = (i: ImportItem): Document | undefined => i.typeID && i.owner ? store.data.documents.find((d) => d.typeID === i.typeID && sameRef(d.owner, i.owner!) && !d.supersededBy && !((d.issueDate ?? store.today) > (i.issueDate ?? store.today))) : undefined;
   const pending = working ? 0 : items.filter((i) => !resolved(i)).length;
   const readyCount = items.filter(ready).length;
@@ -249,7 +277,12 @@ export function ImportView({ paths, resume, context, onClose }: { paths: string[
     } else if (v.startsWith("new:")) patch.newCompanyKey = v.slice(4);
     else if (v.startsWith("company:")) patch.owner = ref("company", v.slice(8));
     else if (v.startsWith("person:")) patch.owner = ref("person", v.slice(7));
-    if (v && i.typeID) patch.confirmed = true;
+    if (v) patch.ownerConfirmed = true;
+    // 换了归属：原来的类型如果不适用于新归属的法域，清空让用户重新选。
+    if (i.typeID) {
+      const next = { ...i, ...patch } as ImportItem;
+      if (!typeOptions(next).some((t) => t.id === i.typeID)) { patch.typeID = undefined; patch.typeConfirmed = false; }
+    }
     update(i.id, patch);
   };
 
@@ -274,7 +307,7 @@ export function ImportView({ paths, resume, context, onClose }: { paths: string[
     const removeInboxIDs: string[] = [];
     for (const i of items.filter(ready)) {
       const owner: NodeRef | undefined = i.owner ?? (i.newCompanyKey && byKey.get(i.newCompanyKey) ? ref("company", byKey.get(i.newCompanyKey)!.id) : undefined);
-      if (!owner || !i.typeID) continue;
+      if (!owner || !i.typeID || !typeOK(i)) continue;
       const inbox = inboxSourceForPath(i.path);
       const links = inboxLinksForImport(store, inbox, i.typeID, owner);
       reqs.push({
@@ -331,23 +364,23 @@ export function ImportView({ paths, resume, context, onClose }: { paths: string[
   const title = committing ? `正在归档 ${readyCount} 份文件` : working ? `正在识别 ${Math.min(progress + 1, items.length)} / ${items.length} 份文件${ocrStatus && ocrStatus !== "正在识别" ? ` · ${ocrStatus.replace("正在识别", "")}` : ""}` : pending > 0 ? `识别完成，请确认 ${pending} 处` : "都确认好了，可以归档";
   const base = committing ? "正在复制文件并一次写入档案，请保持窗口打开。" : working ? "逐份读取首页，找出公司名称、注册编号、文件类型和签发日期。全部在这台电脑上完成，不会上传。" : pending ? "请核对文件类型和归属。信息正确时，点“确认无误”。" : "";
   const inboxHint = inboxSources.size ? `已打开待整理中的 ${inboxSources.size} 份副本；归档后会从待整理移除，取消不会重复加入。` : "";
-  const subtitle = (contextCompany ? `归档到 ${contextCompany.name}。` : contextGroup ? `优先在${latinPad(contextGroup.name)}的公司中匹配，新公司会归入这个集团。` : inboxHint) + base;
+  const subtitle = (contextCompany ? `归档到 ${contextCompany.name}。` : contextGroup ? `优先在${latinPad(contextGroup.name)}的公司中匹配，新公司会归入这个品牌。` : inboxHint) + base;
   const shown = working ? items.filter((i) => i.recognized) : items;
   const hasRecognized = items.some((i) => i.recognized);
   const companies = new Set(items.filter((i) => i.include).map((i) => (i.owner?.kind === "company" ? i.owner.id : i.newCompanyKey ? "new:" + i.newCompanyKey : null)).filter(Boolean)).size;
-  const fig = (n: number, l: string) => <span className="row baseline gap4"><span className="num" style={{ fontSize: 15, fontWeight: 600 }}>{n}</span><span className="muted">{l}</span></span>;
+  const fig = (n: number, l: string) => <span className="row baseline gap4"><span className="num u-font-size-fs-subtitle u-font-weight-fw-strong">{n}</span><span className="muted">{l}</span></span>;
   return (
     <Modal onClose={() => !committing && close()} dismissOnEscape={!committing}>
-      <SheetScaffold title={title} subtitle={subtitle} width={1240} height={820} onSubmit={() => { if (!working && !committing && !pending && readyCount) void commit(); }}
-        leading={committing ? <Spinner /> : !working ? <span className="row" style={{ gap: 18 }}>{fig(items.filter((i) => i.include).length, "份文件")}{fig(companies, "家公司")}{fig(pending, "处待确认")}</span> : null}
+      <SheetScaffold title={title} subtitle={subtitle} width={1240} height={820} fixedHeight onSubmit={() => { if (!working && !committing && !pending && readyCount) void commit(); }}
+        leading={committing ? <Spinner /> : !working ? <span className="row u-gap-18px">{fig(items.filter((i) => i.include).length, "份文件")}{fig(companies, "家公司")}{fig(pending, "处待确认")}</span> : null}
         trailing={<>
           {hasRecognized ? <>
             <Button kind="quiet" disabled={committing} title="不归档这些文件，也不保存草稿" onClick={discard}>放弃</Button>
             <Button disabled={committing} title="保存识别结果和你的修改，可以从“文件”页继续" onClick={close}>稍后继续</Button>
           </> : <Button disabled={committing} onClick={close}>取消</Button>}
-          <Button kind="primary" disabled={working || committing || pending > 0 || !readyCount} onClick={() => void commit()}>{pending > 0 ? `还有 ${pending} 处待确认` : "归档全部"}</Button>
+          <Button kind="primary" disabled={working || committing || pending > 0 || !readyCount} onClick={() => void commit()}>{pending > 0 ? `还有 ${pending} 处待确认` : readyCount < items.filter((i) => !i.missing).length ? `归档所选 ${readyCount} 份` : `归档全部 ${readyCount} 份`}</Button>
         </>}>
-        <div className="col" style={{ gap: 18 }}>
+        <div className="col u-gap-18px">
           {commitError && <div className="row gap6 amber-text selectable"><Icon name="exclamationmark.triangle.fill" />{commitError}</div>}
           {working && <ProgressBar value={progress / Math.max(items.length, 1)} label="识别进度" />}
           {drafts.length > 0 && <FormGroup title="新公司（归档时新建档案）">
@@ -355,10 +388,10 @@ export function ImportView({ paths, resume, context, onClose }: { paths: string[
               const set = (patch: Partial<CompanyDraft>) => setDrafts((ds) => ds.map((x, j) => (j === k ? { ...x, ...patch } : x)));
               return <div key={d.key} className="row gap10" style={{ opacity: committing ? .6 : 1, pointerEvents: committing ? "none" : undefined }}>
                 <Checkbox checked={d.create} onChange={(create) => set({ create })}>建档</Checkbox>
-                <span style={{ width: 260 }}><TextField value={d.name} onChange={(name) => set({ name })} placeholder="注册名" /></span>
+                <span className="u-width-260px"><TextField value={d.name} onChange={(name) => set({ name })} placeholder="注册名" /></span>
                 <SelectField options={store.data.library.jurisdictions.map((j) => [j.code, j.name] as [string, string])} value={d.jurisdiction} onChange={(jurisdiction) => set({ jurisdiction })} minWidth={150} />
-                <span style={{ width: 140 }}><TextField value={d.registrationNumber} onChange={(registrationNumber) => set({ registrationNumber })} placeholder="注册编号" /></span>
-                <DateField value={d.incorporationDate} onChange={(incorporationDate) => set({ incorporationDate })} placeholder="成立日期" minWidth={150} />
+                <span className="u-width-140px"><TextField value={d.registrationNumber} onChange={(registrationNumber) => set({ registrationNumber })} placeholder="注册编号" /></span>
+                <DateField value={d.incorporationDate} onChange={(incorporationDate) => set({ incorporationDate })} placeholder="成立日期" minWidth={180} />
               </div>;
             })}
           </FormGroup>}
@@ -375,8 +408,10 @@ export function ImportView({ paths, resume, context, onClose }: { paths: string[
               <tbody>{shown.map((i) => {
                 const fileName = inboxSources.get(i.path)?.fileName ?? baseName(i.path);
                 const unresolved = i.include && i.recognized && !resolved(i);
-                const typeFlag = unresolved && (!i.typeID || (i.needsReview && !i.confirmed && i.typeUncertain));
-                const ownerFlag = unresolved && ((!i.owner && !i.newCompanyKey) || (i.needsReview && !i.confirmed && i.ownerUncertain));
+                // beta.14：类别和归属各自核对，"确认"按钮只确认还没确认的那一项
+                const typeFlag = unresolved && (!typeOK(i) || (i.needsReview && i.typeUncertain && !i.typeConfirmed));
+                const ownerFlag = unresolved && ((!i.owner && !i.newCompanyKey) || (i.needsReview && i.ownerUncertain && !i.ownerConfirmed));
+                const confirmWhat = typeFlag && ownerFlag ? "确认类型和归属" : typeFlag ? "确认类型" : "确认归属";
                 return (
                   <tr key={i.id} className="appear" style={{ opacity: i.include ? 1 : .55 }}>
                     <td><Checkbox checked={i.include} disabled={i.missing} ariaLabel={`归档 ${fileName}`} onChange={(include) => update(i.id, { include })} /></td>
@@ -391,18 +426,20 @@ export function ImportView({ paths, resume, context, onClose }: { paths: string[
                     </div></td>
                     <td className={typeFlag ? "import-review-uncertain" : undefined}>
                       <SelectField options={typeOptions(i).map((t) => [t.id, t.name + (t.jurisdictions.length === 1 ? `（${t.jurisdictions[0]}）` : "")] as [string, string])}
-                        value={i.typeID ?? ""} onChange={(typeID) => update(i.id, { typeID, confirmed: true })} ariaLabel="文件类型" placeholder="请选择类型" minWidth={0} />
+                        value={i.typeID ?? ""} onChange={(typeID) => update(i.id, { typeID, typeConfirmed: true })} ariaLabel="文件类型" placeholder="请选择类型" minWidth={0} />
+                      {typeFlag && <span className="t-meta amber-text">{typeOK(i) ? "类型待确认" : "请选择类型"}</span>}
                     </td>
                     <td className={ownerFlag ? "import-review-uncertain" : undefined}>
                       <SelectField options={ownerChoices} value={ownerValue(i)} onChange={(v) => setOwner(i, v)} ariaLabel="文件归属" placeholder="请选择归属" minWidth={0} />
+                      {ownerFlag && <span className="t-meta amber-text">{i.owner || i.newCompanyKey ? "归属待确认" : "请选择归属"}</span>}
                     </td>
                     <td className="import-review-date"><DateField value={i.issueDate} onChange={(issueDate) => update(i.id, { issueDate })} ariaLabel="签发日期" placeholder="可留空" minWidth={0} /></td>
                     <td className="import-review-date"><DateField value={i.expiryDate} onChange={(expiryDate) => update(i.id, { expiryDate })} ariaLabel="到期日期" placeholder="可留空" relativeTo={i.issueDate} minWidth={0} /></td>
                     <td className="r">
                       {i.missing ? <Pill text="原件缺失" kind="warn" /> : !i.include ? <Pill text="不归档" /> : !i.recognized ? <Spinner size={12} />
                         : resolved(i) ? <Pill text={i.needsReview ? "已确认" : "把握高"} kind="valid" icon="checkmark.circle" title={i.needsReview ? "你已确认" : `把握程度 ${Math.round(i.confidence * 100)}%`} />
-                          : ready(i) ? <Button size="small" title={`确认类型和归属 · 把握程度 ${Math.round(i.confidence * 100)}%`} onClick={() => update(i.id, { confirmed: true })}>确认无误</Button>
-                            : <Pill text="待补信息" kind="warn" title="请选择文件类型和归属" />}
+                          : ready(i) ? <Button size="small" title={`${confirmWhat} · 把握程度 ${Math.round(i.confidence * 100)}%`} onClick={() => update(i.id, { ...(typeFlag ? { typeConfirmed: true } : {}), ...(ownerFlag ? { ownerConfirmed: true } : {}) })}>{confirmWhat}</Button>
+                            : <Pill text={!i.typeID ? "待选类型" : "待选归属"} kind="warn" title="请在这一行选择文件类型和归属" />}
                     </td>
                   </tr>
                 );
@@ -458,20 +495,20 @@ export function ImportDoneView({ result, focusCompanyID, onClose }: { result: Re
             </div>
           </div>
           {grouped.length > 0 && <div className="archive-result-content"><section className="archive-readiness">
-            <h2 className="t-section">材料准备情况</h2>
+            <h2 className="t-section">文件准备情况</h2>
             {grouped.map(({ company, rows: companyRows }) => {
               const incomplete = companyRows.filter((r) => !r.complete).length;
-              const readinessSummary = incomplete ? `${incomplete} 项用途待补齐` : "用途材料齐全";
+              const readinessSummary = incomplete ? `${incomplete} 个模板待补齐` : "模板要求的文件都齐了";
               return <div className="archive-readiness-company" data-readiness-company={company.id} key={company.id}>
                 <div className="archive-readiness-company-head">
                   <span className="row gap6 t-meta muted"><Icon name="building.2" size={14} />{company.name}</span>
-                  <span className="t-meta muted">{companyRows.length ? readinessSummary : "尚未配置适用的文件包用途"}</span>
+                  <span className="t-meta muted">{companyRows.length ? readinessSummary : "还没有适用的文件包模板"}</span>
                 </div>
                 {companyRows.map((r) => <div className="archive-readiness-purpose" data-readiness-purpose={r.templateID} key={r.templateID}>
                   <div className="archive-readiness-copy">
                     <span className="t-row">{r.templateName}</span>
                     <span className="t-meta muted" data-readiness-missing-list title={r.complete ? "" : r.missingDetail.join("\n")}>
-                      {r.complete ? "材料齐全，可以准备文件包" : r.missing.join("、")}
+                      {r.complete ? "文件齐全，可以准备文件包" : r.missing.join("、")}
                     </span>
                   </div>
                   <span className={r.complete ? "archive-readiness-ready" : "archive-readiness-count"} data-readiness-missing-count={r.missing.length}>
@@ -498,7 +535,7 @@ export function ArchiveSeal({ size = 120 }: { size?: number }) {
   const u = size / 1024;
   const r = 300 * u, c = 2 * Math.PI * r, arc = (1520 / 1885) * c;
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden style={{ flex: "none" }}>
+    <svg className="u-flex-none" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
       <rect width={size} height={size} rx={230 * u} fill="var(--emphasis)" />
       <circle className="seal-ring" cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--lime)" strokeWidth={96 * u} strokeLinecap="round"
         strokeDasharray={`${arc} ${c}`} transform={`rotate(28 ${size / 2} ${size / 2})`} style={{ ["--len" as string]: arc }} />

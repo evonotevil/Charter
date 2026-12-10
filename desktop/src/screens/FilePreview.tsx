@@ -90,11 +90,11 @@ export function FilePreview({ path, onOpenOriginal, onRelocate, onReissue }: { p
     </div></div>
   );
   if (state === "missing") return (
-    <div className="col gap8 muted" style={{ height: "100%", padding: 24, textAlign: "center", alignItems: "center", justifyContent: "center" }}>
+    <div className="col gap8 muted u-height-100pct u-padding-24px u-text-align-center u-align-items-center u-justify-content-center">
       <Icon name="doc.text" size={28} />
-      <span className="t-row" style={{ color: "var(--ink)" }}>源文件不可用</span>
+      <span className="t-row u-color-ink">源文件不可用</span>
       <span className="t-meta">数据文件夹里没有这份文件，可能还没同步下来，或被移动、删除。</span>
-      <span className="row gap8" style={{ marginTop: 6 }}>
+      <span className="row gap8 u-margin-top-6px">
         {onRelocate && <Button size="small" kind="primary" icon="folder" onClick={onRelocate}>重新定位…</Button>}
         {onReissue && <Button size="small" icon="square.and.arrow.up" onClick={onReissue}>归档新版…</Button>}
       </span>
@@ -164,11 +164,13 @@ function PdfPage({ index, docRef }: { index: number; docRef: React.MutableRefObj
   useEffect(() => {
     const element = host.current?.parentElement;
     if (!element || aspect === null) return;
+    // beta.14：窗口或抽屉动画中尺寸每帧都在变；等停下 120ms 再重画，避免一次打开渲染十几遍
+    let timer: number | undefined;
     const measure = () => setSize(fitPage(element.clientWidth, element.clientHeight, aspect));
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => { window.clearTimeout(timer); timer = window.setTimeout(measure, 120); });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); window.clearTimeout(timer); };
   }, [aspect]);
 
   useEffect(() => {
@@ -191,7 +193,11 @@ function PdfPage({ index, docRef }: { index: number; docRef: React.MutableRefObj
         task = page.render({ canvasContext: canvas.getContext("2d")!, viewport }) as unknown as RenderTask;
         await task.promise;
         if (cancelled) return;
+        // 新画好再替换，旧画布立即释放内存
+        const old = element.querySelector("canvas");
         element.replaceChildren(canvas);
+        if (old && old !== canvas) releaseCanvas(old);
+        canvas = null;
       } catch (error) {
         if (!cancelled && (error as { name?: string })?.name !== "RenderingCancelledException") setError(true);
       }
@@ -199,10 +205,10 @@ function PdfPage({ index, docRef }: { index: number; docRef: React.MutableRefObj
     return () => {
       cancelled = true;
       try { task?.cancel(); } catch { /* 已完成 */ }
-      releaseCanvas(canvas);
-      if (element) element.replaceChildren();
+      releaseCanvas(canvas); // 只释放还没显示出来的那张；已显示的留到新画布就绪
     };
   }, [page, size.width, size.height]);
+  useEffect(() => { const el = host.current; return () => { const old = el?.querySelector("canvas"); if (old) releaseCanvas(old); }; }, []);
 
   if (error) return <div className="file-preview-page-error" role="status">
     <Icon name="exclamationmark.triangle" size={22} />

@@ -1,4 +1,4 @@
-// 5.5：材料包水印。
+// 5.5：文件包水印。
 // 原件永远不动，只处理导出的副本：
 // - PDF：用 pdf-lib 在每页叠一层文字（按页面实际显示方向计算，处理 /Rotate 和裁切框）；
 // - 图片（JPG / PNG / HEIC 等）：画布上叠字后重新编码，顺带去掉 EXIF；
@@ -30,7 +30,7 @@ export interface WatermarkSettings {
   flatten: boolean;
 }
 
-export const WM_TAGS: [WMTag, string][] = [["date", "日期"], ["file", "文件名称"], ["company", "公司名称"], ["packet", "材料包名称"], ["recipient", "接收方"]];
+export const WM_TAGS: [WMTag, string][] = [["date", "日期"], ["file", "文件名称"], ["company", "公司名称"], ["packet", "文件包名称"], ["recipient", "接收方"]];
 export const tagLabel = (t: WMTag) => WM_TAGS.find(([k]) => k === t)?.[1] ?? t;
 export const WM_COLORS: [string, string][] = [["#25352C", "墨色"], ["#738078", "灰"], ["#C0392B", "红"], ["#2F5FA8", "蓝"], ["#2F7A00", "绿"]];
 
@@ -152,7 +152,8 @@ function pageFrame(page: PDFPage) {
 
 async function stripMetadata(doc: PDFDocument) {
   const { PDFDict, PDFName, PDFRef, PDFStream } = await import("pdf-lib");
-  doc.setTitle(""); doc.setAuthor(""); doc.setSubject(""); doc.setKeywords([]); doc.setCreator("Charter"); doc.setProducer("Charter");
+  // rc.10：与界面承诺一致——作者、标题、创建软件（Creator / Producer）都清空
+  doc.setTitle(""); doc.setAuthor(""); doc.setSubject(""); doc.setKeywords([]); doc.setCreator(""); doc.setProducer("");
   // 5.5.5：不只解除引用，还要把 XMP 对象本身删掉，否则保存后仍留在文件里。页面、字体等对象上的 Metadata 一并处理。
   const M = PDFName.of("Metadata");
   const drop = (dict: { get(k: PDFNameType): unknown; delete(k: PDFNameType): void }) => {
@@ -258,7 +259,7 @@ export async function watermarkImage(bytes: Uint8Array, ext: string, text: strin
 export async function flattenPDF(bytes: Uint8Array, text: string, s: WatermarkSettings, o: ApplyOptions): Promise<Uint8Array> {
   const [pdfjs, { PDFDocument }] = await Promise.all([loadPdfReader(), import("pdf-lib")]);
   const src = await pdfjs.getDocument({ data: bytes.slice() }).promise;
-  const out = await PDFDocument.create();
+  const out = await PDFDocument.create({ updateMetadata: false });
   try {
     for (let i = 1; i <= src.numPages; i++) {
       if (o.signal?.aborted) throw new DOMException("已取消", "AbortError");
@@ -285,3 +286,42 @@ export function estimateSize(sizes: { bytes: number; pages: number; flatten: boo
   return sizes.reduce((a, x) => a + (x.flatten ? x.pages * 220_000 : x.bytes * 1.01 + 6_000), 0);
 }
 export const sizeLabel = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+
+/**
+ * rc.10（P1-5）：文件包里每份材料都输出 PDF。图片（已按需加水印 / 重新编码）放进一页同尺寸的 PDF。
+ * 图片按 72 dpi 折算成 pt；不写创建软件信息。
+ */
+export async function imageToPDF(bytes: Uint8Array, ext: string): Promise<Uint8Array> {
+  const { PDFDocument } = await import("pdf-lib");
+  let b = bytes, e = ext.toLowerCase();
+  // rc.11：手机竖拍照片的像素是横着存的，靠 EXIF 方向标记转正。PDF 不认这个标记，所以先按标记重新绘制（浏览器解码时会自动转正）。
+  const turned = (e === "jpg" || e === "jpeg") && jpegOrientation(bytes) > 1;
+  if (turned || (e !== "png" && e !== "jpg" && e !== "jpeg")) { const r = await reencodeImage(bytes, e); b = r.bytes; e = r.ext; }
+  const doc = await PDFDocument.create({ updateMetadata: false });
+  const img = e === "png" ? await doc.embedPng(b) : await doc.embedJpg(b);
+  const page = doc.addPage([img.width, img.height]);
+  page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+  doc.setCreator(""); doc.setProducer("");
+  return doc.save();
+}
+
+/** rc.11：读取 JPEG 的 EXIF 方向（1 = 正常；2–8 需要旋转或翻转）。读不到返回 1。 */
+export function jpegOrientation(b: Uint8Array): number {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return 1;
+  let p = 2;
+  while (p + 4 < b.length) {
+    if (b[p] !== 0xff) return 1;
+    const marker = b[p + 1], len = (b[p + 2] << 8) | b[p + 3];
+    if (marker === 0xe1 && b[p + 4] === 0x45 && b[p + 5] === 0x78 && b[p + 6] === 0x69 && b[p + 7] === 0x66) {
+      const t = p + 10, le = b[t] === 0x49;
+      const u16 = (o: number) => (le ? b[t + o] | (b[t + o + 1] << 8) : (b[t + o] << 8) | b[t + o + 1]);
+      const u32 = (o: number) => (le ? (b[t + o] | (b[t + o + 1] << 8) | (b[t + o + 2] << 16)) + b[t + o + 3] * 0x1000000 : b[t + o] * 0x1000000 + ((b[t + o + 1] << 16) | (b[t + o + 2] << 8) | b[t + o + 3]));
+      const ifd = u32(4), n = u16(ifd);
+      for (let k = 0; k < n; k++) { const e = ifd + 2 + k * 12; if (u16(e) === 0x0112) return u16(e + 8) || 1; }
+      return 1;
+    }
+    if (marker === 0xda) return 1;
+    p += 2 + len;
+  }
+  return 1;
+}

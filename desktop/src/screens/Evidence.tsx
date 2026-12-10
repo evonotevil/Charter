@@ -20,11 +20,11 @@ export function LinkChips({ doc, onEdit }: { doc: Document; onEdit: () => void }
   const { store } = useApp();
   const links = store.linksOf(doc);
   return (
-    <button className="row gap4" style={{ minWidth: 0, maxWidth: 260, flexWrap: "nowrap", flexShrink: 1 }} title="证据关联：这份文件还证明了哪些公司、人、任职或持股" onClick={(e) => { e.stopPropagation(); onEdit(); }}>
+    <button className="row gap4 u-min-width-0 u-max-width-260px u-flex-wrap-nowrap u-flex-shrink-1" title="证据关联：这份文件还证明了哪些公司、人、任职或持股" onClick={(e) => { e.stopPropagation(); onEdit(); }}>
       {links.length ? <>
-        {links.slice(0, 2).map((l, i) => <span key={i} className="v4-chip btnlike" style={{ maxWidth: 140, minWidth: 0, flexShrink: 1 }}><Icon name={l.target === "person" ? "users" : l.target === "company" ? "building.2" : "arrow.triangle.branch"} size={10} />{store.evidenceTargetName(l)}</span>)}
-        {links.length > 2 && <span className="t-meta muted" style={{ whiteSpace: "nowrap", flex: "none" }}>另 {links.length - 2} 条</span>}
-      </> : <span className="v4-chip btnlike" style={{ color: "var(--muted)" }}><Icon name="plus" size={10} />关联</span>}
+        {links.slice(0, 2).map((l, i) => <span key={i} className="v4-chip btnlike u-max-width-140px u-min-width-0 u-flex-shrink-1"><Icon name={l.target === "person" ? "users" : l.target === "company" ? "building.2" : "arrow.triangle.branch"} size={10} />{store.evidenceTargetName(l)}</span>)}
+        {links.length > 2 && <span className="t-meta muted u-white-space-nowrap u-flex-none">另 {links.length - 2} 条</span>}
+      </> : <span className="v4-chip btnlike u-color-muted"><Icon name="plus" size={10} />关联</span>}
     </button>
   );
 }
@@ -87,15 +87,15 @@ export function EvidenceSheet({ doc, onClose }: { doc: Document; onClose: () => 
         <div className="col gap16">
           {doc.sourcePath && <span className="t-meta muted">来源：<span className="mono selectable">{doc.sourcePath}</span></span>}
           <div className="card flush">
-            {!links.length && <div className="muted" style={{ padding: 18 }}>还没有关联。例如：一份合并 KYC 可以同时关联几位董事；一份董事会决议可以关联几项任职。</div>}
+            {!links.length && <div className="muted u-padding-18px">还没有关联。例如：一份合并 KYC 可以同时关联几位董事；一份董事会决议可以关联几项任职。</div>}
             {links.map((l, i) => (
-              <div key={l.target + l.id} className="list-row" style={{ alignItems: "center" }}>
+              <div key={l.target + l.id} className="list-row u-align-items-center">
                 <span className="pill neutral">{targetLabel[l.target]}</span>
-                <span className="col grow" style={{ minWidth: 0 }}><span className="ellipsis" style={{ fontWeight: 600 }}>{store.evidenceTargetName(l)}</span></span>
-                {locked(l) ? <><Pill text="核实依据" kind="valid" /><Button size="small" kind="quiet" onClick={() => openOriginal(l)}>查看原记录</Button></> : <>
+                <span className="col grow u-min-width-0"><span className="ellipsis u-font-weight-fw-strong">{store.evidenceTargetName(l)}</span></span>
+                {locked(l) ? <><Pill text="持股或任职的依据" kind="valid" /><Button size="small" kind="quiet" onClick={() => openOriginal(l)}>查看原记录</Button></> : <>
                   <SelectField<EvidenceKind> minWidth={130} value={l.kind} options={evidenceKinds.map((k) => [k, evidenceKindLabel[k]] as [EvidenceKind, string])}
                     onChange={(k) => setLinks((ls) => ls.map((x, j) => (j === i ? { ...x, kind: k } : x)))} />
-                  <input className="field" style={{ width: 80 }} placeholder="页码" value={l.page ?? ""} aria-label="页码"
+                  <input className="field u-width-80px" placeholder="页码" value={l.page ?? ""} aria-label="页码"
                     onChange={(e) => setLinks((ls) => ls.map((x, j) => (j === i ? { ...x, page: e.target.value || undefined } : x)))} />
                   <button className="v4-x" aria-label="移除这条关联" onClick={() => setLinks((ls) => ls.filter((_, j) => j !== i))}><Icon name="xmark" size={11} /></button>
                 </>}
@@ -106,17 +106,17 @@ export function EvidenceSheet({ doc, onClose }: { doc: Document; onClose: () => 
             <span className="t-label">添加关联</span>
             <Segmented<EvidenceTarget> ariaLabel="关联类型" className="seg-scroll" value={adding}
               onChange={(x) => { setAdding(x); setQ(""); }} options={(["company", "person", "appointment", "holding"] as EvidenceTarget[]).map((x) => [x, targetLabel[x]])} />
-            <div className="card" style={{ padding: 10, gap: 6 }}>
+            <div className="card u-padding-10px u-gap-6px">
               <label className="search evidence-search"><Icon name="magnifyingglass" size={14} />
                 <input className="field" autoFocus placeholder={`搜索${targetLabel[adding]}…`} value={q} onChange={(e) => setQ(e.target.value)} />
               </label>
-              <div className="col scroll" style={{ maxHeight: 240 }}>
+              <div className="col scroll u-max-height-240px">
                 {options(adding).map((o) => { const selected = links.some((l) => l.target === adding && l.id === o.id); return <button key={o.id} className={`v4-opt evidence-option ${selected ? "evidence-selected" : ""}`} aria-pressed={selected} onClick={() => toggle(adding, o.id)}>
                   {o.code ? <JurisdictionBadge code={o.code} size={28} tint={o.tintCompanyID ? companyTint(store, o.tintCompanyID) : undefined} /> : o.avatar ? <Avatar name={o.avatar} size={28} /> : null}
                   <span className="col grow evidence-option-copy"><span className="ellipsis evidence-option-title">{o.name}</span>{o.detail && <span className="ellipsis t-meta muted">{o.detail}</span>}</span>
                   {selected && <Icon name="checkmark" size={12} />}
                 </button>; })}
-                {!options(adding).length && <span className="t-meta muted" style={{ padding: 8 }}>没有可选的。</span>}
+                {!options(adding).length && <span className="t-meta muted u-padding-8px">没有可选的。</span>}
               </div>
             </div>
           </div>
@@ -131,7 +131,7 @@ export function EvidenceSheet({ doc, onClose }: { doc: Document; onClose: () => 
 
 function EvidenceLeaveConfirm({ onStay, onDiscard, onSave }: { onStay: () => void; onDiscard: () => void; onSave: () => void }) {
   return <Modal onClose={onStay}>
-    <div className="sheet" style={{ width: 500, padding: 28, gap: 16 }}>
+    <div className="sheet u-width-500px u-padding-28px u-gap-16px">
       <div className="t-sheet">查看原记录前，保存修改吗？</div>
       <div className="muted">你还有尚未保存的关联修改。可以先保存再前往原记录，也可以放弃这些修改。</div>
       <div className="row gap10"><span className="spacer" /><Button onClick={onStay}>留在这里</Button><Button onClick={onDiscard}>放弃并前往</Button><Button kind="primary" onClick={onSave}>保存并前往</Button></div>
@@ -154,13 +154,13 @@ export function EvidenceList({ target, id, title = "相关证据" }: { target: "
         {[...byDoc.values()].map(({ doc, links }) => (
           <div key={doc.id} className="doc-row">
             <span className="doc-ic"><Icon name="doc.text" size={15} /></span>
-            <span className="col grow" style={{ minWidth: 0 }}>
-              <span className="row gap8" style={{ minWidth: 0 }}><span className="ellipsis" style={{ fontWeight: 700 }}>{store.docType(doc.typeID)?.name ?? "文件"}<span className="t-meta muted" style={{ fontWeight: 400 }}>　{store.nameOf(doc.owner)} 名下</span></span>{doc.supersededBy && <Pill text="旧版" kind="warn" />}</span>
+            <span className="col grow u-min-width-0">
+              <span className="row gap8 u-min-width-0"><span className="ellipsis u-font-weight-fw-strong">{store.docType(doc.typeID)?.name ?? "文件"}<span className="t-meta muted u-font-weight-fw-regular">　{store.nameOf(doc.owner)} 名下</span></span>{doc.supersededBy && <Pill text="旧版" kind="warn" />}</span>
               {doc.supersededBy
                 ? <span className="t-meta amber-text">已有新版（{(() => { const n = store.latestVersion(doc); return n.issueDate ? `${D.long(n.issueDate)}签发` : "日期未填"; })()}）。{links.map((l) => store.evidenceTargetName(l)).join("；")}仍以这份旧版为依据。</span>
                 : <span className="t-meta muted ellipsis">{links.map((l) => `${evidenceKindLabel[l.kind]}：${store.evidenceTargetName(l)}${l.page ? `（第 ${l.page} 页）` : ""}`).join("；")}</span>}
             </span>
-            {doc.supersededBy && <Button size="small" onClick={() => store.useLatestAsEvidence(doc)} title="把依据换成新版，保持“已核实”；如需重新核对，可在任职或持股详情里取消核实">改用新版作为依据</Button>}
+            {doc.supersededBy && <Button size="small" onClick={() => store.useLatestAsEvidence(doc)} title="把依据换成新版，保持依据有效">改用新版作为依据</Button>}
             <Button size="small" kind="quiet" onClick={() => setEditing(doc)}>关联</Button>
             <Button size="small" kind="quiet" onClick={() => router.open({ kind: "document", id: doc.id })}>查看</Button>
           </div>

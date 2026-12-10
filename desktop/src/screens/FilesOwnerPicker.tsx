@@ -163,7 +163,7 @@ export function FilesOwnerPicker({ value, onChange, onClear, owners }: FilesOwne
         {concrete && <button type="button" className="files-owner-clear" aria-label="清除具体归属" title="查看之前的归属范围"
           onClick={clear}><Icon name="xmark" size={11} /></button>}
       </span>
-      <Popover anchor={trigger} open={open} onClose={closeFromPopover} minWidth={340} style={{ maxWidth: "min(420px, calc(100vw - 24px))" }}>
+      <Popover className="u-max-width-min-420px-calc-100vw-24px" anchor={trigger} open={open} onClose={closeFromPopover} minWidth={340}>
         <div className="files-owner-popover" onKeyDown={onKeyDown}>
           <label className="search files-owner-search">
             <Icon name="magnifyingglass" size={13} />

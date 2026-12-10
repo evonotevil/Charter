@@ -9,6 +9,8 @@ import "@fontsource/inter/800.css";
 import "@fontsource/nunito/800.css";
 import "@fontsource/nunito/900.css";
 import "./ui/styles.css";
+import "./ui/overrides.css";
+import "./ui/utilities.css";
 import { basename, setPlatform, platform } from "./platform/platform";
 import { Store, ungrouped } from "./state/store";
 import { Router } from "./state/router";
@@ -68,6 +70,7 @@ async function boot() {
   if (!inTauri && !inElectron && store.data.companies.length === 0 && new URLSearchParams(location.search).has("sample")) {
     await installSampleData(store);
     if (new URLSearchParams(location.search).has("stress")) await (await import("./state/stress")).installStressData(store);
+    const big = Number(new URLSearchParams(location.search).get("big")); if (big > 0) (await import("./state/stress")).installBigData(store, big);
   }
   autoCheckOnLaunch();
   // 5.4：回到窗口时重新检查源文件（可能刚同步下来，或在外部被移动、删除）
@@ -129,7 +132,7 @@ function App() {
     return () => { cancelled = true; un?.(); window.removeEventListener("focus", focus); };
   }, [store.folder.root, shared]);
   useEffect(() => startReminderLoop(store), [store]);
-  // 拖入文件：落到当前公司或当前集团
+  // 拖入文件：落到当前公司或当前品牌
   useEffect(() => {
     if (!window.charter) return;
     let un: (() => void) | undefined;

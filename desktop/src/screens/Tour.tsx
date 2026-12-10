@@ -16,21 +16,21 @@ const sampleCompany = (s: Store) => s.data.companies.find((c) => c.name.includes
 
 export function tourSteps(): Step[] {
   return [
-    { title: "欢迎使用 Charter", body: "用一套虚构的远澜集团档案，带你认识界面和常用操作。演示中的修改不会保存，随时可以跳过。", go: (r) => r.go("companies") },
+    { title: "欢迎使用 Charter", body: "用一套虚构的远澜品牌档案，带你认识界面和常用操作。演示中的修改不会保存，随时可以跳过。", go: (r) => r.go("companies") },
     { title: "侧栏：切换工作区", body: `公司总览、申报日历、股权结构、文件、人员与中介都在这里。${mod()}1–5 直接切换，${mod()}K 搜索公司或人。`, go: (r) => r.go("companies"), target: () => document.querySelector("aside.side") },
-    { title: "公司总览：先看要处理的事", body: "每家公司的下一项申报、我负责的材料齐全度和状态一眼看完。点一行打开公司。", go: (r) => r.go("companies"), target: () => document.querySelector(".tour-companies") },
-    { title: "公司页：资料与关系", body: "名称下面的法域、实体类型、集团都可以直接点开修改，改动记入历史、可以撤销。", go: (r, s) => { const c = sampleCompany(s); if (c) r.openCompany(c.id, 0) }, target: () => document.querySelector(".page-head") },
-    { title: "股权结构：从集团看到最终持有人", body: "已核实的持股是实线，待核实的是虚线。点一家公司，高亮它上下的持股链。", go: (r) => r.go("structure"), target: () => document.querySelector(".chart-canvas")?.parentElement ?? null },
-    { title: "申报日历：到期不漏", body: "按日期排好的待办。做完点右侧圆圈标为完成；Charter 会按设置中的提前天数和时间提醒。", go: (r) => r.go("due"), target: () => document.querySelector(".tour-due") },
+    { title: "公司总览：先看要处理的事", body: "每家公司的下一项申报、常备文件齐全度和状态一眼看完。点一行打开公司。", go: (r) => r.go("companies"), target: () => document.querySelector(".tour-companies") },
+    { title: "公司页：资料与关系", body: "名称下面的法域、公司类型和品牌都能点开修改，改动可撤销。", go: (r, s) => { const c = sampleCompany(s); if (c) r.openCompany(c.id, 0) }, target: () => document.querySelector(".page-head") },
+    { title: "股权结构：从品牌看到最终持有人", body: "有依据的持股是实线，没有依据的是虚线。点一家公司，高亮它上下的持股链。", go: (r) => r.go("structure"), target: () => document.querySelector(".chart-canvas")?.parentElement ?? null },
+    { title: "申报日历：到期不漏", body: "按截止日排好的申报。办完点右侧圆圈；Charter 会按设置中的提前天数和时间提醒。", go: (r) => r.go("due"), target: () => document.querySelector(".tour-due") },
     { title: "文件：上传、核对、对外发送", body: "把文件拖到公司页即可归档，Charter 识别类型和日期。需要对外提供时，点右上角“准备文件包”。", go: (r, s) => { const c = sampleCompany(s); if (c) r.openCompany(c.id, 2) }, target: () => document.querySelector(".tour-files") },
-    { title: "开始建立你的档案", body: "演示数据会清空。可以新建公司、拖入文件，或选择一个已有的数据文件夹。设置里随时可以重新看教程。", go: (r) => r.go("companies") },
+    { title: "开始建立你的档案", body: "演示数据已清空。新建一家公司，或打开已有的数据文件夹。", go: (r) => r.go("companies") },
   ];
 }
 
 /** 顶部横幅：演示中 · 修改不会保存。 */
 export function DemoBanner() {
   if (!isDemo()) return null;
-  return <div className="demo-banner"><Note tone="info" action={<Button size="small" onClick={() => isTourDemo() ? finishTour() : exitDemo()}>退出演示</Button>}>演示中 · 这是一套虚构的远澜集团档案，修改不会保存。</Note></div>;
+  return <div className="demo-banner"><Note tone="info" action={<Button size="small" onClick={() => isTourDemo() ? finishTour() : exitDemo()}>退出演示</Button>}>演示中 · 这是一套虚构的远澜品牌档案，修改不会保存。</Note></div>;
 }
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -116,12 +116,12 @@ export function TourOverlay() {
   return (
     <div className="tour" role="dialog" aria-modal="true" aria-label="入门教程">
       {hole ? <>
-        <div className="tour-scrim" style={{ left: 0, top: 0, width: vp.w, height: hole.y }} />
-        <div className="tour-scrim" style={{ left: 0, top: hole.b, width: vp.w, height: vp.h - hole.b }} />
-        <div className="tour-scrim" style={{ left: 0, top: hole.y, width: hole.x, height: hole.b - hole.y }} />
+        <div className="tour-scrim u-left-0 u-top-0" style={{ width: vp.w, height: hole.y }} />
+        <div className="tour-scrim u-left-0" style={{ top: hole.b, width: vp.w, height: vp.h - hole.b }} />
+        <div className="tour-scrim u-left-0" style={{ top: hole.y, width: hole.x, height: hole.b - hole.y }} />
         <div className="tour-scrim" style={{ left: hole.r, top: hole.y, width: vp.w - hole.r, height: hole.b - hole.y }} />
         <div className="tour-ring" style={{ left: hole.x, top: hole.y, width: hole.r - hole.x, height: hole.b - hole.y }} />
-      </> : <div className="tour-scrim" style={{ inset: 0 }} />}
+      </> : <div className="tour-scrim u-inset-0" />}
       <div ref={card} className="coachmark" tabIndex={-1} style={{ left: cx, top: cy, maxHeight: Math.max(0, vp.h - top - edge) }} aria-live="polite">
         <span className="t-meta muted">{step.label ?? `第 ${i + 1} / ${steps.length} 步`}</span>
         <span className="t-title">{step.title}</span>

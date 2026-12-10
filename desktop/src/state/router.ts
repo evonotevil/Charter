@@ -30,11 +30,11 @@ export type CompaniesMode = "list" | "matrix" | "structure";
 export type EvidenceRecordFocus = { target: "holding" | "appointment"; id: string };
 
 export type Sheet =
-  | { kind: "newCompany" } | { kind: "newCompanyInGroup"; group: string } | { kind: "newGroup" } | { kind: "editGroup"; group: string }
+  | { kind: "newCompany" } | { kind: "newCompanyFromInbox"; inboxID: string } | { kind: "newCompanyInGroup"; group: string } | { kind: "newGroup" } | { kind: "editGroup"; group: string }
   | { kind: "groupMembers"; group: string } | { kind: "addRelation"; companyID: string; upward: boolean } | { kind: "companyItems"; companyID: string } | { kind: "scope"; ownerKind: "company" | "person"; owners?: string[] } | { kind: "trashDocs"; ids: string[] }
   | { kind: "quickSearch" } | { kind: "exportAll"; companyID: string } | { kind: "chainQuery"; from?: NodeRef; to?: string }
   | { kind: "editCompany"; companyID: string } | { kind: "importFiles"; paths: string[] } | { kind: "resumeImport" }
-  | { kind: "packet"; companyID?: string } | { kind: "packetFor"; companyID: string; purposeID: string; recipient?: string; preset?: PacketPreset } | { kind: "change"; companyID: string }
+  | { kind: "packet"; companyID?: string } | { kind: "packetFor"; companyID: string; purposeID: string; recipient?: string; preset?: PacketPreset } | { kind: "change"; companyID: string } | { kind: "onboardUpload"; companyID: string }
   | { kind: "changeFrom"; companyID: string; changeKind: ChangeKind; appointmentID?: string; holdingID?: string }
   | { kind: "obligation"; key: string } | { kind: "document"; id: string } | { kind: "confirmRule"; ruleID: string; companyID?: string };
 
@@ -45,18 +45,26 @@ export interface CalendarPreset { partyID?: string; range: CalendarRange; status
 
 export type ImportContext = { kind: "company"; id: string } | { kind: "group"; id: string };
 
-export type SettingsPane = "sync" | "reminders" | "appearance" | "about" | "groups" | "archiveItems" | "scope" | "purposes" | "rules" | "backup" | "privacy";
-export const settingsPanes: SettingsPane[] = ["reminders", "appearance", "about", "groups", "archiveItems", "scope", "purposes", "rules", "backup", "privacy"];
-export const settingsPaneTitle: Record<SettingsPane, string> = { sync: "数据与同步", reminders: "到期提醒", appearance: "外观", about: "关于与更新", groups: "集团", archiveItems: "档案清单", purposes: "文件包用途", rules: "合规规则", backup: "备份与恢复", scope: "材料范围", privacy: "隐私与本地处理" };
-export const settingsPaneSymbol: Record<SettingsPane, string> = { sync: "icloud", reminders: "bell", appearance: "slider.horizontal.3", about: "info.circle", groups: "square.stack.3d.up", archiveItems: "list.bullet.rectangle", purposes: "shippingbox", rules: "calendar.badge.clock", backup: "clock.arrow.circlepath", scope: "checklist", privacy: "lock.circle" };
+export type SettingsPane = "sync" | "reminders" | "appearance" | "about" | "groups" | "archiveItems" | "scope" | "purposes" | "rules" | "backup" | "privacy" | "mailTemplates";
+export const settingsPanes: SettingsPane[] = ["reminders", "appearance", "backup", "privacy", "about", "archiveItems", "groups", "purposes", "mailTemplates"];
+export const settingsPaneTitle: Record<SettingsPane, string> = { sync: "数据与同步", reminders: "到期提醒", appearance: "外观", about: "关于与更新", groups: "品牌", archiveItems: "法域与常备文件", purposes: "文件包模板", rules: "申报规则", backup: "备份与恢复", scope: "文件范围", privacy: "隐私与本地处理", mailTemplates: "邮件模板" };
+export const settingsPaneSymbol: Record<SettingsPane, string> = { sync: "icloud", reminders: "bell", appearance: "slider.horizontal.3", about: "info.circle", groups: "square.stack.3d.up", archiveItems: "list.bullet.rectangle", purposes: "shippingbox", rules: "calendar.badge.clock", backup: "clock.arrow.circlepath", scope: "checklist", privacy: "lock.circle", mailTemplates: "envelope" };
 export const settingsGroups = (): { title: string; panes: SettingsPane[] }[] => [
-  { title: "常规", panes: ["reminders", "appearance", "about"] },
-  { title: "公司资料", panes: ["groups", "archiveItems", "scope", "purposes"] },
-  { title: "到期规则", panes: ["rules"] },
-  { title: "高级", panes: ["backup", "privacy"] },
+  { title: "通用", panes: ["reminders", "appearance", "backup", "privacy", "about"] },
+  { title: "模板", panes: ["archiveItems", "groups", "purposes", "mailTemplates"] },
 ];
 
+/** 5.6：可返回的上一个位置。只记录从别处跳入的导航，侧栏切换会清空。 */
+export interface NavLocation {
+  section: Section; companyOpen: boolean; companyID: string | null; companyTab: number;
+  personID: string | null; obligationKey: string | null; agentID: string | null;
+  filesPane: "files" | "inbox" | "trash"; scroll: number;
+}
+const pageScroll = () => (typeof document === "undefined" ? 0 : (document.querySelector(".main .page") as HTMLElement | null)?.scrollTop ?? 0);
+
 export class Router {
+  /** 返回栈，最多 20 层。 */
+  history: NavLocation[] = [];
   section: Section = "companies";
   /** 公司总览里是否打开了某家公司的页面。 */
   companyOpen = false;
@@ -216,25 +224,53 @@ export class Router {
   }
 
   resetSelection() {
+    this.history = [];
     this.inboxPendingBatches = []; this.activeInboxImport = null; this.inboxImporting = false; this.inboxImportStatus = null; this.inboxImportProgress = null; this.inboxImportResults = [];
     this.sheet = null; this.calendarPreset = null; this._selectedCompanyID = null; this.selectedPersonID = null; this.groupFilter = null;
     this.filesBrowse = new FilesBrowseSession(); this.filesFilter = 0; this.companyTab = 0; this.evidenceRecordFocus = null; this.companiesMode = "list"; this.showCalendar = false; this.section = "companies"; this.companyOpen = false;
     this.emit();
   }
 
-  go(s: Section) { this.showCalendar = false; if (s === "companies") this.companyOpen = false; this.section = s; this.emit(); }
+  private location(): NavLocation {
+    return { section: this.section, companyOpen: this.companyOpen, companyID: this._selectedCompanyID, companyTab: this.companyTab,
+      personID: this.selectedPersonID, obligationKey: this.selectedObligationKey, agentID: this.selectedAgentID, filesPane: this.filesPane, scroll: pageScroll() };
+  }
+  /** 跨页面跳转前记下当前位置；同一页面内的切换不入栈。 */
+  private remember(next: Partial<NavLocation>) {
+    const here = this.location();
+    const same = (Object.keys(next) as (keyof NavLocation)[]).every((k) => here[k] === next[k]);
+    if (same) return;
+    this.history = [...this.history, here].slice(-20);
+  }
+  get backTarget(): NavLocation | null { return this.history[this.history.length - 1] ?? null; }
+  back() {
+    const to = this.history[this.history.length - 1];
+    if (!to) return;
+    this.history = this.history.slice(0, -1);
+    this.section = to.section; this.companyOpen = to.companyOpen; this._selectedCompanyID = to.companyID; this.companyTab = to.companyTab;
+    this.selectedPersonID = to.personID; this.selectedObligationKey = to.obligationKey; this.selectedAgentID = to.agentID; this.filesPane = to.filesPane;
+    this.showCalendar = false; this.sheet = null;
+    this.emit();
+    if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = document.querySelector(".main .page") as HTMLElement | null; if (el) el.scrollTop = to.scroll;
+    }));
+  }
+
+  go(s: Section) { this.history = []; this.showCalendar = false; if (s === "companies") this.companyOpen = false; this.section = s; this.emit(); }
   openCalendar(preset: CalendarPreset = { range: { kind: "all" } }) { this.calendarPreset = preset; this.showCalendar = true; this.emit(); }
   openStructure(opts: { group?: string | null; check?: boolean; upwardFrom?: string | null } = {}) {
     if (opts.group) this.groupFilter = opts.group;
     this.structureUpward = opts.upwardFrom ?? null;
     if (opts.check) this.structureCheck = true;
-    this.showCalendar = false; this.section = "structure";
+    this.remember({ section: "structure" }); this.showCalendar = false; this.section = "structure";
     this.emit();
   }
-  openPerson(id: string) { this.selectedPersonID = id; this.showCalendar = false; this.section = "people"; this.emit(); }
-  openCompany(id: string, tab = this.companyTab, evidenceRecordFocus: EvidenceRecordFocus | null = null) { this.selectedCompanyID = id; this.companyTab = tab; this.evidenceRecordFocus = evidenceRecordFocus; this.companyOpen = true; this.companiesMode = "list"; this.showCalendar = false; this.section = "companies"; this.emit(); }
-  openDue(key?: string) { if (key) this.selectedObligationKey = key; this.showCalendar = false; this.section = "due"; this.emit(); }
-  openAgent(id: string) { this.selectedAgentID = id; this.showCalendar = false; this.section = "agents"; this.emit(); }
+  openPerson(id: string) { this.remember({ section: "people", personID: id }); this.selectedPersonID = id; this.showCalendar = false; this.section = "people"; this.emit(); }
+  openCompany(id: string, tab = this.companyTab, evidenceRecordFocus: EvidenceRecordFocus | null = null) { this.remember({ section: "companies", companyOpen: true, companyID: id }); this.selectedCompanyID = id; this.companyTab = tab; this.evidenceRecordFocus = evidenceRecordFocus; this.companyOpen = true; this.companiesMode = "list"; this.showCalendar = false; this.section = "companies"; this.emit(); }
+  /** beta.10：从公司页进日历时带上的公司范围，日历读取一次后清空。 */
+  dueCompanyScope: string | null = null;
+  openDue(key?: string, opts: { companyID?: string } = {}) { this.remember({ section: "due" }); if (key) this.selectedObligationKey = key; this.dueCompanyScope = opts.companyID ?? null; this.showCalendar = false; this.section = "due"; this.emit(); }
+  openAgent(id: string) { this.remember({ section: "agents", agentID: id }); this.selectedAgentID = id; this.showCalendar = false; this.section = "agents"; this.emit(); }
   openSettings(pane: SettingsPane = "reminders", groupID?: string | null) {
     if (pane === "sync") this.section = "sync";
     else { this.section = "settings"; this.settingsPane = pane; }

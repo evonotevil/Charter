@@ -1,3 +1,4 @@
+@layer base {
 .settings-page-557 {
   overflow: hidden;
 }
@@ -215,7 +216,7 @@
   border-radius: var(--radius-input);
   color: var(--muted);
   font-size: var(--fs-small);
-  font-weight: 700;
+  font-weight: var(--fw-title);
   transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease), color var(--fast) var(--ease);
 }
 
@@ -242,7 +243,7 @@
   height: 27px;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background: var(--canvas);
 }
 
@@ -280,33 +281,33 @@
 }
 
 .theme-preview {
-  background: #F7F9F5;
+  background: var(--preview-light-bg);
 }
 
 .theme-preview.dark {
-  background: #111A15;
-  border-color: #314036;
+  background: var(--preview-dark-bg);
+  border-color: var(--preview-dark-line);
 }
 
 .theme-preview.system {
-  background: linear-gradient(90deg, #F7F9F5 0 50%, #111A15 50%);
+  background: linear-gradient(90deg, var(--preview-light-bg) 0 50%, var(--preview-dark-bg) 50%);
 }
 
 .theme-preview .preview-rail {
   width: 12px;
   height: 100%;
-  background: #E9EFE5;
-  border-right: 1px solid #D7E0D4;
+  background: var(--preview-light-rail);
+  border-right: 1px solid var(--preview-light-line);
 }
 
 .theme-preview.dark .preview-rail {
-  background: #18231C;
-  border-color: #314036;
+  background: var(--preview-dark-rail);
+  border-color: var(--preview-dark-line);
 }
 
 .theme-preview.system .preview-rail {
-  background: linear-gradient(90deg, #E9EFE5 0 50%, #18231C 50%);
-  border-color: #69766D;
+  background: linear-gradient(90deg, var(--preview-light-rail) 0 50%, var(--preview-dark-rail) 50%);
+  border-color: var(--preview-dark-muted);
 }
 
 .theme-preview .preview-card {
@@ -317,19 +318,19 @@
   padding: 3px;
   flex-direction: column;
   gap: 2px;
-  border: 1px solid #D7E0D4;
-  border-radius: 3px;
-  background: #FFFFFF;
+  border: 1px solid var(--preview-light-line);
+  border-radius: var(--radius-xs);
+  background: var(--preview-light-card);
 }
 
 .theme-preview.dark .preview-card {
-  border-color: #314036;
-  background: #18231C;
+  border-color: var(--preview-dark-line);
+  background: var(--preview-dark-rail);
 }
 
 .theme-preview.system .preview-card {
-  border-color: #69766D;
-  background: linear-gradient(90deg, #FFFFFF 0 50%, #18231C 50%);
+  border-color: var(--preview-dark-muted);
+  background: linear-gradient(90deg, var(--preview-light-card) 0 50%, var(--preview-dark-rail) 50%);
 }
 
 .theme-preview .preview-card i,
@@ -337,20 +338,20 @@
   display: block;
   height: 2px;
   border-radius: 2px;
-  background: #58CC02;
+  background: var(--green);
 }
 
 .theme-preview .preview-card b {
   width: 70%;
-  background: #66726B;
+  background: var(--preview-light-ink);
 }
 
 .theme-preview.dark .preview-card b {
-  background: #8E9B92;
+  background: var(--preview-dark-ink);
 }
 
 .theme-preview.system .preview-card b {
-  background: linear-gradient(90deg, #66726B 0 50%, #8E9B92 50%);
+  background: linear-gradient(90deg, var(--preview-light-ink) 0 50%, var(--preview-dark-ink) 50%);
 }
 
 html[data-density="compact"] .appearance-choice > button {
@@ -458,4 +459,6 @@ html[data-density="compact"] .appearance-choice > button {
     max-height: none;
     overflow: visible;
   }
+}
+
 }

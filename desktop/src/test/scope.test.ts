@@ -56,14 +56,19 @@ describe("5.3 材料范围", () => {
     expect(s.companyFileAlerts(s.company(c.id)!)).toEqual({ expired: 0, expiring: 0, needsUpdate: 0, unknown: 0, fileMissing: 0 });
   });
 
-  it("设置范围后公司变为已配置，可撤销", async () => {
+  it("5.6：常备文件默认生效；旧状态按「需要 / 不适用」换算", async () => {
     const s = await sample();
     const c = s.data.companies[0];
-    expect(s.companyCounts(c).configured).toBe(false);
-    const first = s.archive(c)[0].typeID;
-    s.setCustody([ref("company", c.id)], [first], "agent");
-    expect(s.companyCounts(s.company(c.id)!).configured).toBe(true);
-    expect(s.archive(s.company(c.id)!).find((i) => i.typeID === first)!.custody).toBe("agent");
+    expect(s.companyCounts(c).configured).toBe(true);
+    expect(s.archive(c).every((i) => i.custody === "mine" || i.custody === "na")).toBe(true);
+    const [a, b, d] = s.archive(c).map((i) => i.typeID);
+    s.setCustody([ref("company", c.id)], [a], "agent");
+    s.setCustody([ref("company", c.id)], [b], "outOfScope");
+    s.setCustody([ref("company", c.id)], [d], "pending");
+    const items = s.archive(s.company(c.id)!);
+    expect(items.find((i) => i.typeID === a)!.custody).toBe("mine");
+    expect(items.find((i) => i.typeID === b)!.custody).toBe("na");
+    expect(items.find((i) => i.typeID === d)!.custody).toBe("mine");
   });
 
   it("同类现行文件全部保留（两家公司的董事同意书）", async () => {

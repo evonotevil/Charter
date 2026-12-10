@@ -1,4 +1,4 @@
-// 5.5：材料包水印——设置栏、预览、签名确认。设计稿见 Figma「5.5 · 材料包水印」。
+// 5.5：文件包水印——设置栏、预览、签名确认。设计稿见 Figma“5.5 · 文件包水印”。
 
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
@@ -54,7 +54,7 @@ export function WatermarkSettingsPanel({ wm, onChange, recipient, onRecipient, f
   const set = (p: Partial<WatermarkSettings>) => onChange({ ...wm, settings: { ...s, ...p } });
   const usesRecipient = s.parts.some((p) => p.kind === "tag" && p.tag === "recipient");
   const head = (t: string, right?: React.ReactNode) => <div className="row gap8"><span className="t-row grow">{t}</span>{right}</div>;
-  return <div className="col" style={{ gap: 20 }}>
+  return <div className="col u-gap-20px">
     <section className="col gap8"><span className="t-row">水印文字</span><WatermarkTokens parts={s.parts} onChange={(parts) => set({ parts })} />
       {emptyText && <span className="t-meta amber-text" role="status">{emptyWatermarkMessage}</span>}
       <span className="t-meta muted">拖动标签调整顺序，也可点按标签移动。拖动时按 Esc 取消。</span></section>
@@ -69,10 +69,6 @@ export function WatermarkSettingsPanel({ wm, onChange, recipient, onRecipient, f
       <SliderRow label="字号" min={1} max={12} step={0.5} value={s.size} onChange={(size) => set({ size })} format={(v) => `${v}%`} />
       {s.style !== "footer" && <SliderRow label="倾斜角度" min={-90} max={90} value={s.angle} onChange={(angle) => set({ angle })} format={(v) => `${v}°`} />}
     </section>
-    <span className="row gap8 wrap t-meta muted">
-      <span className="swatch on" style={{ background: WM_INK }} aria-hidden="true" />
-      <span>水印统一使用墨色（{WM_INK}），打印效果为黑色。字号按页宽的百分比计算。</span>
-    </span>
   </div>;
 }
 
@@ -165,21 +161,21 @@ function WatermarkedPages({ cur, settings, onChanged }: { cur: PreviewFile; sett
     return () => cancelAnimationFrame(raf);
   }, [dims, cur.text, settings]);
   return <>
-    <div className="row" style={{ justifyContent: "center", padding: 16, borderRadius: "var(--r-tile)", background: "var(--surface-sunken)" }}>
+    <div className="row u-justify-content-center u-padding-16px u-border-radius-r-tile u-background-surface-sunken">
       {err ? <Note tone="warn">预览失败：{err}</Note> :
-        <span className="wm-stage page-fade" key={page} style={{ height: 440, aspectRatio: dims ? `${dims.w} / ${dims.h}` : "210 / 297", maxWidth: "100%" }}>
-          <canvas ref={base} className="wm-page" style={{ width: "100%", height: "100%" }} aria-label={`水印预览：${cur.title} 第 ${page} 页`} />
+        <span className="wm-stage page-fade u-height-440px u-max-width-100pct" key={page} style={{ aspectRatio: dims ? `${dims.w} / ${dims.h}` : "210 / 297" }}>
+          <canvas ref={base} className="wm-page u-width-100pct u-height-100pct" aria-label={`水印预览：${cur.title} 第 ${page} 页`} />
           <canvas ref={top} aria-hidden />
         </span>}
     </div>
-    {(!err || pages > 0) && <div className="row" style={{ justifyContent: "center" }}>
+    {(!err || pages > 0) && <div className="row u-justify-content-center">
       <PreviewPager page={page} pages={pages} onPageChange={(next) => { setErr(null); setPage(next); }} />
     </div>}
-    <span className="t-meta muted selectable" style={{ textAlign: "center" }}>{cur.text || "（水印文字为空）"}</span>
+    <span className="t-meta muted selectable u-text-align-center">{cur.text || "（水印文字为空）"}</span>
   </>;
 }
 
 export function SignedConfirm({ title, onClose, onConfirm }: { title: string; onClose: () => void; onConfirm: () => void }) {
-  return <ConfirmSheet title="给带电子签名的文件加水印？" message={`「${title}」带电子签名。加水印会改动文件，副本里的签名会显示为失效；原件不受影响。对方如需验证签名，请不要加水印。`}
+  return <ConfirmSheet title="给带电子签名的文件加水印？" message={`“${title}”带电子签名。加水印会改动文件，副本里的签名会显示为失效；原件不受影响。对方如需验证签名，请不要加水印。`}
     warn cancelTitle="不加，保留签名" confirmTitle="仍然加水印" onClose={onClose} onConfirm={onConfirm} />;
 }

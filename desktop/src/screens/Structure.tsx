@@ -1,13 +1,13 @@
 // 股权结构（5.1）：按设计系统的 StructureChart 重做。
-// 节点是带 4px 底边的立体卡片，点阵背景；公司用方形法域徽章（按集团着色），个人用圆形紫色头像；
-// 连线 2px 圆角折线，比例写在浅绿小胶囊里；待核实为虚线，代持为琥珀色。
+// 节点是带 4px 底边的立体卡片，点阵背景；公司用方形法域徽章（按品牌着色），个人用圆形紫色头像；
+// 连线 2px 圆角折线，比例写在浅绿小胶囊里；无依据为虚线，代持为琥珀色。
 // 点选节点高亮整条控制链并在右侧出摘要；双击打开。搜索并居中、折叠、以它为中心、键盘切换、导出图片；另有缩进列表视图。
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Day } from "../domain/day";
 import * as D from "../domain/day";
-import { type Company, type Holding, type NodeRef, isActiveOn, ref, refKey, latinPad } from "../domain/models";
-import { percentLabel, portfolio } from "../domain/engine";
+import { type Company, type Holding, type NodeRef, isActiveOn, ref, sameRef, refKey, latinPad, hasBasis } from "../domain/models";
+import { indirectPortfolio, percentLabel } from "../domain/engine";
 import { safeName } from "../domain/folder";
 import { buildSnapshot, focusChain, timelineStops } from "../domain/graph";
 import { NODE_H, NODE_W, type TreeLayout, chainOf, layoutTree, pathLength } from "../domain/tree";
@@ -18,6 +18,7 @@ import { requestSampleDemo } from "../state/demo";
 import { reducedMotion } from "../ui/motion";
 import { Icon } from "../ui/Icon";
 import { hasActiveModal, ActionMenu, Avatar, shortcutLabel, Button, Card, EmptyStateView, JurisdictionBadge, PageHeader, Pill, item, divider , Segmented , Note } from "../ui/kit";
+import { badgeText } from "../ui/kit";
 import { companyTint } from "../ui/uistyle";
 import { tok } from "../ui/lighttokens";
 import { CompanyChips } from "./PropChips";
@@ -128,8 +129,8 @@ export function StructureView() {
     <div className="page"><div className="page-inner">
       <PageHeader title="股权结构" />
       <Card>
-        <EmptyStateView symbol="point.3.connected.trianglepath.dotted" title="还没有公司" message="从最上层的控股公司开始建，下面的公司选它做股东，结构图会自己连起来。" actionTitle="新建公司" action={() => router.open({ kind: "newCompany" })} />
-        <div className="row" style={{ justifyContent: "center" }}><Button onClick={() => requestSampleDemo(platform())}>先看示例数据</Button></div>
+        <EmptyStateView symbol="point.3.connected.trianglepath.dotted" art="folder" title="还没有公司" message="从最上层的控股公司开始建，下面的公司选它做股东，结构图会自己连起来。" actionTitle="新建公司" action={() => router.open({ kind: "newCompany" })} />
+        <div className="row u-justify-content-center"><Button onClick={() => requestSampleDemo(platform())}>先看示例数据</Button></div>
       </Card>
     </div></div>
   );
@@ -140,26 +141,28 @@ export function StructureView() {
   const unchecked = checkOn ? snapshot.companies.filter((c) => store.shareholderCheckApplies(c) && store.shareholderStatus(c.id, asOf).kind !== "complete").length : 0;
   return (
     <div className="page-fill">
-      <PageHeader crumb={store.filterName(group)} title="股权结构"
-        subtitle={isToday ? `${snapshot.companies.length} 家公司 · ${snapshot.activeHoldings.length} 条持股${centerKey ? ` · 只看“${names.get(centerKey)}”的上下游` : ""}`
-          : <span className="amber-text" style={{ fontWeight: 700 }}>历史视图：{D.year(asOf)} 年末的持股。</span>}>
-        <Button icon="plus" onClick={() => router.open({ kind: "newCompany" })}>新建公司</Button>
+      <PageHeader title="股权结构"
+        subtitle={isToday ? `${snapshot.companies.length} 家公司，${snapshot.activeHoldings.length} 条持股${snapshot.activeHoldings.filter((h) => !hasBasis(h)).length ? `，其中 ${snapshot.activeHoldings.filter((h) => !hasBasis(h)).length} 条无依据` : ""}${centerKey ? ` · 只看“${names.get(centerKey)}”的上下游` : ""}`
+          : <span className="amber-text u-font-weight-fw-strong">历史视图：{D.year(asOf)} 年末的持股。</span>}>
+        <Button kind="primary" icon="plus" title={`新建公司（${shortcutLabel("N", true)}）`} onClick={() => router.open({ kind: "newCompany" })}>新建公司</Button>
       </PageHeader>
       <div className="toolbar">
         {store.data.groups.length > 0 && <GroupFilter />}
-        {g && excluded > 0 && <button className="link t-meta" title={`这些公司股权能推导到，但你把它们排除在${latinPad(g.name)}之外`} onClick={() => router.openSettings("groups", g.id)}>已排除 {excluded} 家</button>}
+        {g && excluded > 0 && <button className="link nav t-meta" title={`这些公司股权能推导到，但你把它们排除在${latinPad(g.name)}之外`} onClick={() => router.openSettings("groups", g.id)}>已排除 {excluded} 家</button>}
         <span className="spacer" />
-        <div className="search" style={{ width: 190 }}>
+        <div className="search structure-search">
           <Icon name="magnifyingglass" size={14} />
-          <input ref={search} className="field" value={query} placeholder={`搜索并定位（${shortcutLabel("F")}）`} aria-label="在结构图中搜索"
+          <input ref={search} className="field" value={query} placeholder="搜索并定位" title={`搜索并定位（${shortcutLabel("F")}）`} aria-label="在结构图中搜索"
             onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && matches[0]) jump(matches[0]); if (e.key === "Escape") { e.stopPropagation(); setQuery(""); } }} />
-          {q && <span className="t-meta muted" style={{ position: "absolute", right: 10 }}>{matches.length ? `${matches.length} 个` : "没有"}</span>}
+          {q && <span className="t-meta muted u-position-absolute u-right-10px">{matches.length ? `${matches.length} 个` : "没有"}</span>}
         </div>
         <Segmented ariaLabel="视图" value={view} onChange={setView} options={[["chart", <><Icon name="point.3.connected.trianglepath.dotted" size={13} />结构图</>], ["list", <><Icon name="list.bullet.indent" size={13} />列表</>]]} />
-        <button className={`v4-toggle ${checkOn ? "on" : ""}`} aria-pressed={checkOn} title="按股东录入情况给公司标注，列出需要补充的公司" onClick={() => router.set("structureCheck", !checkOn)}>核对股东{checkOn && unchecked ? ` · ${unchecked}` : ""}</button>
-        {stops.length > 1 && <button className={`v4-toggle ${showHistory ? "on" : ""}`} aria-pressed={showHistory} title="回看历年的持股结构" onClick={() => setShowHistory(!showHistory)}>历史</button>}
+        {checkOn && <button className="choice-chip on" aria-pressed title="关闭股东核对" onClick={() => router.set("structureCheck", false)}>核对股东{unchecked ? ` · ${unchecked}` : ""}<Icon name="xmark" size={9} /></button>}
+        {stops.length > 1 && <button className={`choice-chip ${showHistory ? "on" : ""}`} aria-pressed={showHistory} title="回看历年的持股结构" onClick={() => setShowHistory(!showHistory)}>历史</button>}
         <ActionMenu icon="ellipsis" ariaLabel="更多" align="end" showsChevron={false} entries={[
-          item("查询链条…", "arrow.triangle.branch", () => router.open({ kind: "chainQuery", from: selRef?.kind === "person" ? selRef : undefined, to: selRef?.kind === "company" ? selRef.id : undefined })),
+          ...(stops.length > 1 ? [item(showHistory ? "关闭历史视图" : "回看历年持股…", "clock.arrow.circlepath", () => setShowHistory(!showHistory))] : []),
+          item(checkOn ? "关闭股东核对" : "核对股东录入情况", "checklist", () => router.set("structureCheck", !checkOn)),
+          item("查询链条…", "arrow.triangle.branch", () => router.open({ kind: "chainQuery", from: selRef?.kind === "person" ? selRef : undefined, to: selRef?.kind === "company" ? selRef.id : undefined }), { shortcut: shortcutLabel("L") }),
           ...(centerKey ? [item("显示全部", "arrow.up.left.and.arrow.down.right", () => setCenter(null))] : []),
           ...(collapsed.size ? [item("全部展开", "chevron.down", () => setCollapsed(new Set()))] : []),
           divider,
@@ -257,7 +260,7 @@ function Chart({ layout, snapshotKey, chain, selectedKey, select, open, toggleFo
   }, []);
   const fitXf = (): Xf => {
     // 太大的图不缩到看不清：最小 55%，从顶层居中开始，其余拖动或滚动查看
-    const k = Math.max(0.7, clampK(Math.min((size.w - 48) / layout.width, (size.h - 72) / layout.height, 1.1)));
+    const k = Math.max(0.85, clampK(Math.min((size.w - 48) / layout.width, (size.h - 72) / layout.height, 1.1)));
     const top = layout.roots.map((r) => layout.nodes.get(r)!).filter(Boolean);
     const cx = layout.width * k <= size.w ? (size.w - layout.width * k) / 2
       : size.w / 2 - (top.length ? (Math.min(...top.map((n) => n.x)) + Math.max(...top.map((n) => n.x))) / 2 : layout.width / 2) * k;
@@ -279,7 +282,7 @@ function Chart({ layout, snapshotKey, chain, selectedKey, select, open, toggleFo
     if (!userMoved.current) commitXf(fitXf());
   }, [snapshotKey, layout, size.w, size.h]);
 
-  // 生长动画：首次打开和切换集团后整棵树按层生长；之后只让新增的节点和连线生长。
+  // 生长动画：首次打开和切换品牌后整棵树按层生长；之后只让新增的节点和连线生长。
   const [grow, setGrow] = useState<Map<string, number> | null>(null);
   const seen = useRef<{ key: string; nodes: Set<string> } | null>(null);
   useLayoutEffect(() => {
@@ -523,7 +526,7 @@ function Chart({ layout, snapshotKey, chain, selectedKey, select, open, toggleFo
           </div>
         </div>
       </div>
-      <div className="chart-legend" aria-hidden><span><i />已核实</span><span><i className="pending" />待核实</span><span><i className="nominee" />代持</span></div>
+      <div className="chart-legend" aria-hidden><span><i />有依据</span><span><i className="pending" />无依据</span><span><i className="nominee" />代持</span></div>
       <div className="chart-tools">
         <Button size="small" icon="minus" ariaLabel="缩小" onClick={() => zoomBy(1 / 1.2)} />
         <Button size="small" onClick={() => fit()} title="缩放到合适视野"><span className="num">{Math.round(xf.k * 100)}%</span></Button>
@@ -541,13 +544,13 @@ const ChartDrawing = memo(function ChartDrawing({ layout, chain, selectedKey, se
   const lvl = (k: string) => grow?.get(k);
   return (
     <>
-      <svg className="edges" width={layout.width} height={layout.height} style={{ position: "absolute", inset: 0, overflow: "visible", pointerEvents: "none" }} aria-hidden>
+      <svg className="edges u-position-absolute u-inset-0 u-overflow-visible u-pointer-events-none" width={layout.width} height={layout.height} aria-hidden>
         {layout.edges.map((e) => {
           const hl = chain.edges.has(e.holding.id);
           const l = lvl(e.to);
           const len = pathLength(e.points);
           const growing = l !== undefined;
-          return <path key={e.id} d={e.path} className={`${!e.holding.verified ? "pending" : ""} ${e.holding.isNominee ? "nominee" : ""} ${hl ? "hl" : ""} ${growing ? "grow" : ""}`}
+          return <path key={e.id} d={e.path} className={`${!hasBasis(e.holding) ? "pending" : ""} ${e.holding.isNominee ? "nominee" : ""} ${hl ? "hl" : ""} ${growing ? "grow" : ""}`}
             style={growing ? { ["--len" as any]: len, animationDelay: `${Math.max(0, l - 1) * LEVEL_MS + (l ? 80 : 0)}ms` } : undefined} />;
         })}
         {layout.edges.map((e) => {
@@ -573,9 +576,9 @@ const ChartDrawing = memo(function ChartDrawing({ layout, chain, selectedKey, se
             {(n.folded || n.children.length > 0) && <button className="fold" title={n.folded ? (n.hiddenBelow ? `展开下面 ${n.hiddenBelow} 家` : "展开下属连线") : "收起下级"} aria-label={n.folded ? "展开" : "收起"}
               onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); toggleFold(n.key); }}><Icon name={n.folded ? "plus" : "minus"} size={8} strokeWidth={3} />{n.hiddenBelow || null}</button>}
             {checkOn && n.ref.kind === "company" && (() => { const c = store.company(n.ref.id); if (!c || !store.shareholderCheckApplies(c)) return null; const st = store.shareholderStatus(c.id, asOf);
-              return st.kind !== "complete" && <span className={`pill ${holderStatusTone(st)}`} style={{ position: "absolute", right: -8, top: -11, height: 20 }}>{holderStatusLabel(st)}</span>; })()}
-            {n.ref.kind === "company" && (totals.get(n.ref.id) ?? 0) > 100.005 && <span style={{ position: "absolute", left: 0, right: 0, bottom: -24, display: "flex", justifyContent: "center" }}><Pill text={`合计 ${percentLabel(totals.get(n.ref.id) ?? 0)}`} kind="bad" /></span>}
-            {n.ref.kind === "company" && (totals.get(n.ref.id) ?? 0) < 99.5 && (totals.get(n.ref.id) ?? 0) > 0 && !n.children.length && <span className="t-label" style={{ position: "absolute", left: 0, right: 0, bottom: -20, textAlign: "center" }}>另有 {percentLabel(100 - (totals.get(n.ref.id) ?? 0))} 未录入</span>}
+              return st.kind !== "complete" && <span className={`pill ${holderStatusTone(st)} u-position-absolute u-right-m8 u-top-m11 u-height-20px`}>{holderStatusLabel(st)}</span>; })()}
+            {n.ref.kind === "company" && (totals.get(n.ref.id) ?? 0) > 100.005 && <span className="u-position-absolute u-left-0 u-right-0 u-bottom-m24 u-display-flex u-justify-content-center"><Pill text={`合计 ${percentLabel(totals.get(n.ref.id) ?? 0)}`} kind="bad" /></span>}
+            {n.ref.kind === "company" && (totals.get(n.ref.id) ?? 0) < 99.5 && (totals.get(n.ref.id) ?? 0) > 0 && !n.children.length && <span className="t-label u-position-absolute u-left-0 u-right-0 u-bottom-m20 u-text-align-center">另有 {percentLabel(100 - (totals.get(n.ref.id) ?? 0))} 未录入</span>}
           </div>
         );
       })}
@@ -590,7 +593,7 @@ function NodeBody({ n, isToday }: { n: NodeRef; isToday: boolean }) {
     const nominee = store.data.holdings.some((h) => h.holder.kind === "person" && h.holder.id === n.id && h.isNominee);
     return <>
       <Avatar name={p?.name ?? "?"} size={36} dashed={nominee} />
-      <span className="col" style={{ minWidth: 0 }}><span className="nm name-2">{p?.name}</span><span className="sub">{nominee ? "名义股东" : "个人股东"}</span></span>
+      <span className="col u-min-width-0"><span className="nm name-2">{p?.name}</span><span className="sub">{nominee ? "名义股东" : "个人股东"}</span></span>
     </>;
   }
   const c = store.company(n.id);
@@ -600,8 +603,8 @@ function NodeBody({ n, isToday }: { n: NodeRef; isToday: boolean }) {
   const left = next ? D.daysBetween(store.today, next.due) : 999;
   const sub = left < 0 ? `逾期：${next!.rule.name}` : left <= 30 ? `${left} 天后：${next!.rule.name}` : store.jurisdictionName(c?.jurisdiction ?? "");
   return <>
-    <span data-tip={g ? g.name : "各集团共用"} style={{ display: "inline-flex" }}><JurisdictionBadge code={c?.jurisdiction ?? ""} size={36} tint={companyTint(store, n.id)} /></span>
-    <span className="col" style={{ minWidth: 0 }}>
+    <span className="u-display-inline-flex" data-tip={g ? g.name : "各品牌共用"}><JurisdictionBadge code={c?.jurisdiction ?? ""} size={36} tint={companyTint(store, n.id)} /></span>
+    <span className="col u-min-width-0">
       <span className="nm name-2" title={c?.name}>{c?.name}</span>
       <span className="sub ellipsis" style={left <= 30 ? { color: left < 0 ? "var(--red-text)" : "var(--amber-text)", fontWeight: 700 } : undefined}>{sub}</span>
     </span>
@@ -630,7 +633,7 @@ function TreeList({ layout, holdings, collapsed, toggleFold, selectedKey, select
   for (const r of layout.roots) walk(r, 0, undefined, new Set(), r);
   for (const k of layout.nodes.keys()) if (!shown.has(k)) walk(k, 0, undefined, new Set(), k);
   return (
-    <div className="card flush grow scroll" style={{ minHeight: 0 }} role="tree" aria-label="股权结构列表">
+    <div className="card flush grow scroll u-min-height-0" role="tree" aria-label="股权结构列表">
       {rows.map((r) => {
         const n = toRef(r.key);
         const kids = holdings.some((h) => refKey(h.holder) === r.key);
@@ -638,7 +641,7 @@ function TreeList({ layout, holdings, collapsed, toggleFold, selectedKey, select
         const st = checkOn && c && store.shareholderCheckApplies(c) ? store.shareholderStatus(c.id, asOf) : null;
         return (
           <div key={r.path} role="treeitem" aria-selected={r.key === selectedKey} aria-expanded={kids && !r.repeat ? !collapsed.has(r.key) : undefined} tabIndex={0}
-            className="tree-row" style={{ ["--depth" as any]: r.depth, cursor: "pointer", background: matches.has(r.key) && r.key !== selectedKey ? "var(--blue-soft)" : undefined }}
+            className="tree-row u-cursor-pointer" style={{ ["--depth" as any]: r.depth, background: matches.has(r.key) && r.key !== selectedKey ? "var(--blue-soft)" : undefined }}
             onClick={() => select(r.key)} onDoubleClick={() => open(r.key)}
             onKeyDown={(e) => {
               if (e.target !== e.currentTarget) return;
@@ -648,11 +651,11 @@ function TreeList({ layout, holdings, collapsed, toggleFold, selectedKey, select
             {kids && !r.repeat ? <button className="tw" aria-label={collapsed.has(r.key) ? "展开" : "收起"} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); toggleFold(r.key); }}>
               <Icon name="chevron.right" size={11} className={`chev ${collapsed.has(r.key) ? "" : "open"}`} /></button> : <span className="tw" />}
             {n.kind === "company" ? <JurisdictionBadge code={c?.jurisdiction ?? ""} size={28} tint={companyTint(store, n.id)} /> : <Avatar name={store.nameOf(n)} size={28} />}
-            <span className="col" style={{ minWidth: 0 }}>
-              <span className="ellipsis" style={{ fontWeight: 700 }}>{store.nameOf(n)}</span>
+            <span className="col u-min-width-0">
+              <span className="ellipsis u-font-weight-fw-strong">{store.nameOf(n)}</span>
               {r.repeat && <span className="t-meta muted">同一家公司，已在上面列出</span>}
             </span>
-            {r.via && !r.via.verified && <Pill text="待核实" kind="warn" />}
+            {r.via && !hasBasis(r.via) && <span className="pending-dot" title="无依据" aria-label="无依据" />}
             {r.via?.isNominee && <Pill text="代持" kind="warn" />}
             {st && st.kind !== "complete" && <Pill text={holderStatusLabel(st)} kind={holderStatusTone(st)} />}
             {r.via && <span className="pctc">{percentLabel(r.via.percent)}</span>}
@@ -671,19 +674,31 @@ function Summary({ k, asOf, isToday, centered, onCenter, onClose, open }: { k: s
   const close = <button className="v4-x" aria-label="关闭摘要" title="关闭（Esc）" onClick={onClose}><Icon name="xmark" size={11} /></button>;
   const actions = <div className="row gap8 wrap">
     <Button kind="primary" onClick={open}>{n.kind === "company" ? "打开公司" : "打开人员"}</Button>
-    <Button onClick={onCenter} title="只看它的上下游">{centered ? "显示全部" : "以它为中心"}</Button>
+    <ActionMenu icon="ellipsis" ariaLabel="更多" align="end" showsChevron={false} entries={[
+      item(centered ? "显示全部" : "以它为中心", "point.3.connected.trianglepath.dotted", onCenter),
+      ...(n.kind === "company" ? [
+        divider,
+        item("添加上级…", "arrow.up", () => router.open({ kind: "addRelation", companyID: n.id, upward: true })),
+        item("添加下级…", "arrow.down", () => router.open({ kind: "addRelation", companyID: n.id, upward: false })),
+        item("复制摘要", "doc.on.doc", () => { const c = store.company(n.id); if (c) { void platform().copyText(store.companySummary(c, asOf)); store.showToast("公司资料摘要已复制。"); } }),
+      ] : []),
+    ]} />
   </div>;
   if (n.kind === "person") {
     const p = store.person(n.id);
-    const owned = portfolio(n, store.data.companies, store.data.holdings, asOf);
+    const owned = indirectPortfolio(n, store.data.companies, store.data.holdings, asOf);
+    const directOwn = store.data.holdings.filter((h) => sameRef(h.holder, n) && isActiveOn(h, asOf));
     const roles = store.data.appointments.filter((a) => a.personID === n.id && isActiveOn(a, asOf));
     return (
       <Card className="chart-summary">
-        <div className="row start gap12"><Avatar name={p?.name ?? "?"} size={44} /><span className="col grow" style={{ minWidth: 0 }}><span className="t-title">{p?.name}</span><span className="t-meta muted">个人</span></span>{close}</div>
+        <div className="row start gap12"><Avatar name={p?.name ?? "?"} size={44} /><span className="col grow u-min-width-0"><span className="t-title">{p?.name}</span><span className="t-meta muted">个人</span></span>{close}</div>
         {actions}
         <div className="chart-summary-scroll">
-          <div className="col gap6"><span className="t-label">穿透后持有</span>
-            {owned.length ? owned.map((x) => <div key={x.company.id} className="row gap8"><span className="ellipsis grow">{x.company.name}</span>{x.viaNominee && <Pill text="含代持" kind="warn" />}<span className="pct">{percentLabel(x.percent)}</span></div>) : <span className="muted">没有持股</span>}</div>
+          <div className="col gap6"><span className="t-label">直接持股</span>
+            {directOwn.length ? directOwn.map((h) => <div key={h.id} className="row gap8"><span className="ellipsis grow">{store.company(h.companyID)?.name}</span>{h.isNominee && <Pill text="名义股东" kind="warn" />}<span className="pct">{percentLabel(h.percent)}</span></div>) : <span className="muted">没有直接持股</span>}</div>
+          {owned.length > 0 && <div className="col gap6"><span className="t-label">间接持有（经其他公司）</span>
+            {owned.map((x) => <div key={x.company.id} className="col"><div className="row gap8"><span className="ellipsis grow">{x.company.name}</span>{x.viaNominee && <Pill text="含代持" kind="warn" />}<span className="pct">{percentLabel(x.indirect)}</span></div>
+              {x.direct > 0.0001 && <span className="t-meta muted">合计（含直接）{percentLabel(x.total)}</span>}</div>)}</div>}
           {roles.length > 0 && <div className="col gap6"><span className="t-label">任职</span>{roles.map((a) => <div key={a.id} className="row gap8"><span className="ellipsis grow">{store.company(a.companyID)?.name}</span><span className="t-meta muted">{a.title}</span></div>)}</div>}
         </div>
       </Card>
@@ -702,35 +717,30 @@ function Summary({ k, asOf, isToday, centered, onCenter, onClose, open }: { k: s
     <Card className="chart-summary">
       <div className="row start gap12">
         <JurisdictionBadge code={c.jurisdiction} size={44} tint={companyTint(store, c.id)} />
-        <span className="col grow" style={{ minWidth: 0, gap: 6 }}><span className="t-card name-2">{c.name}</span><span className="row gap6 wrap"><CompanyChips c={c} /></span></span>
+        <span className="col grow u-min-width-0 u-gap-6px"><span className="t-card name-2">{c.name}</span><span className="row gap6 wrap"><CompanyChips c={c} /></span></span>
         {close}
       </div>
       {actions}
       <div className="chart-summary-scroll">
-        {next && <Note tone={left < 0 ? "bad" : left <= 30 ? "warn" : "neutral"} icon="clock" action={<button className="link t-row note-action" onClick={() => router.openDue(next.key)}>查看</button>}><span className="row gap8"><b className="grow ellipsis">{next.rule.name}</b><span className="t-meta">{leftText(left)}</span></span></Note>}
+        {next && <Note tone={left < 0 ? "bad" : left <= 30 ? "warn" : "neutral"} icon="clock" action={<button className="link nav t-row note-action" onClick={() => router.openDue(next.key)}>查看</button>}><span className="row gap8"><b className="grow ellipsis">{next.rule.name}</b><span className="t-meta">{leftText(left)}</span></span></Note>}
         <div className="col gap6"><span className="t-label">直接股东</span>
           {holders.length ? holders.map((h) => (
             <div key={h.id} className="row gap8">
-              <button className="ellipsis grow" style={{ textAlign: "left", fontWeight: 600 }} onClick={() => h.holder.kind === "company" ? router.update((r) => { r.selectedCompanyID = h.holder.id; }) : router.openPerson(h.holder.id)}>{store.nameOf(h.holder)}</button>
-              {!h.verified && <Pill text="待核实" kind="warn" />}{h.isNominee && <Pill text="代持" kind="warn" />}
+              <button className="ellipsis grow u-text-align-left u-font-weight-fw-strong" onClick={() => h.holder.kind === "company" ? router.update((r) => { r.selectedCompanyID = h.holder.id; }) : router.openPerson(h.holder.id)}>{store.nameOf(h.holder)}</button>
+              {!hasBasis(h) && <span className="pending-dot" title="无依据" aria-label="无依据" />}{h.isNominee && <Pill text="代持" kind="warn" />}
               <span className="pct">{percentLabel(h.percent)}</span>
             </div>)) : <span className="muted">未录入</span>}
         </div>
-        {b.owners.length > 0 && <div className="col gap6"><span className="t-label">最终受益（穿透）</span>
+        {b.owners.length > 0 && <div className="col gap6"><span className="t-label">间接持有（穿透计算）</span>
           {b.owners.slice(0, 6).map((u) => <div key={refKey(u.owner)} className="row gap8"><span className="ellipsis grow">{store.nameOf(u.owner)}</span>{u.viaNominee && <Pill text="含代持" kind="warn" />}<span className="pct">{percentLabel(u.percent)}</span></div>)}
           {b.unknown > 0.005 && <div className="row gap8 amber-text"><span className="grow">未识别</span><span className="pct">{percentLabel(b.unknown)}</span></div>}
         </div>}
         <div className="col gap6"><span className="t-label">下属公司</span>
-          {subs.length ? <span className="row gap6 wrap">{subs.map((h) => <button key={h.id} className="v4-chip btnlike jchip" onClick={() => router.update((r) => { r.selectedCompanyID = h.companyID; })}><span className="v4-code" style={companyTint(store, h.companyID)} aria-hidden>{store.company(h.companyID)?.jurisdiction}</span>{store.company(h.companyID)?.name}<span className="muted num">{percentLabel(h.percent)}</span></button>)}</span> : <span className="muted">没有</span>}
+          {subs.length ? <span className="row gap6 wrap">{subs.map((h) => <button key={h.id} className="v4-chip btnlike jchip" onClick={() => router.update((r) => { r.selectedCompanyID = h.companyID; })}><span className="v4-code" style={companyTint(store, h.companyID)} aria-hidden>{badgeText(store.company(h.companyID)?.jurisdiction)}</span>{store.company(h.companyID)?.name}<span className="muted num">{percentLabel(h.percent)}</span></button>)}</span> : <span className="muted">没有</span>}
         </div>
         {people.length > 0 && <div className="col gap6"><span className="t-label">董事和高管</span>
-          {people.map((pid) => <div key={pid} className="row gap8"><button className="ellipsis grow" style={{ textAlign: "left", fontWeight: 600 }} onClick={() => router.openPerson(pid)}>{store.person(pid)?.name}</button><span className="t-meta muted">{officers.filter((a) => a.personID === pid).map((a) => a.title).join("、")}</span></div>)}
+          {people.map((pid) => <div key={pid} className="row gap8"><button className="ellipsis grow u-text-align-left u-font-weight-fw-strong" onClick={() => router.openPerson(pid)}>{store.person(pid)?.name}</button><span className="t-meta muted">{officers.filter((a) => a.personID === pid).map((a) => a.title).join("、")}</span></div>)}
         </div>}
-      </div>
-      <div className="row gap8 wrap chart-summary-actions">
-        <Button size="small" onClick={() => router.open({ kind: "addRelation", companyID: c.id, upward: true })}>添加上级…</Button>
-        <Button size="small" onClick={() => router.open({ kind: "addRelation", companyID: c.id, upward: false })}>添加下级…</Button>
-        <Button size="small" kind="quiet" icon="doc.on.doc" onClick={() => { void platform().copyText(store.companySummary(c, asOf)); store.showToast("公司资料摘要已复制。"); }}>复制摘要</Button>
       </div>
     </Card>
   );
@@ -752,8 +762,8 @@ function CheckList({ companies, asOf, onPick }: { companies: Company[]; asOf: Da
   return (
     <Card title={checkTitle(items.map(([, s]) => s))}>
       {items.map(([c, s]) => (
-        <button key={c.id} className="row gap8 check-row" style={{ textAlign: "left" }} data-tip={holderStatusDetail(s)} onClick={() => onPick(c)}>
-          <span className="gdot" style={{ background: holderStatusColor(s) }} /><span className="ellipsis grow" style={{ minWidth: 0 }}>{c.name}</span><span className="t-meta muted nowrap">{holderStatusLabel(s)}</span>
+        <button key={c.id} className="row gap8 check-row u-text-align-left" data-tip={holderStatusDetail(s)} onClick={() => onPick(c)}>
+          <span className="gdot" style={{ background: holderStatusColor(s) }} /><span className="ellipsis grow u-min-width-0">{c.name}</span><span className="t-meta muted nowrap">{holderStatusLabel(s)}</span>
         </button>
       ))}
     </Card>
@@ -787,7 +797,7 @@ function jpegPDF(jpeg: Uint8Array, w: number, h: number, pageW: number, pageH: n
 async function exportChart(store: Store, layout: TreeLayout, title: string, asOf: Day, pdf: boolean) {
   const p = platform();
   const heading = `${title} 股权结构`;
-  const snapshotDate = `截至 ${asOf}`;
+  const snapshotDate = `截至 ${D.long(asOf)}`;
   const name = `${safeName(heading)} ${snapshotDate}.${pdf ? "pdf" : "png"}`;
   const path = await p.saveDialog({ defaultName: name, extensions: [pdf ? "pdf" : "png"], title: "导出结构图" });
   if (!path) return;
@@ -802,7 +812,7 @@ async function exportChart(store: Store, layout: TreeLayout, title: string, asOf
   g.fillStyle = tok("muted"); g.font = `14px ${sans}`; g.fillText(snapshotDate, 48, 61);
   g.translate(0, head);
   for (const e of layout.edges) {
-    g.strokeStyle = e.holding.isNominee ? tok("amber") : tok("line-strong"); g.lineWidth = 2; g.lineCap = "round"; g.setLineDash(e.holding.verified ? [] : [6, 5]);
+    g.strokeStyle = e.holding.isNominee ? tok("amber") : tok("line-strong"); g.lineWidth = 2; g.lineCap = "round"; g.setLineDash(hasBasis(e.holding) ? [] : [6, 5]);
     g.stroke(new Path2D(e.path));
   }
   g.setLineDash([]);

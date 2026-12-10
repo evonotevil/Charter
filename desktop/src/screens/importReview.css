@@ -1,3 +1,4 @@
+@layer base {
 .import-review-scroll { min-width: 0; overflow-x: auto; }
 
 .import-review {
@@ -24,3 +25,5 @@
 .import-review .select, .import-review-date > span, .import-review-date .date-field { width: 100%; }
 .import-review .select svg { flex: none; }
 .import-review-uncertain .select:not(.open):not(:focus-visible) { border-color: var(--amber-text); }
+
+}

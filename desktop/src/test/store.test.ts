@@ -99,7 +99,7 @@ describe("store", () => {
     const hk = s.data.companies.find((c) => c.name.startsWith("远澜贸易"))!;
     expect(s.membership(hk.id, yl).kind).toBe("derived");
     const text = s.moveOut(hk.id, yl.id);
-    expect(text).toContain("现在不属于任何集团");
+    expect(text).toContain("现在不属于任何品牌");
     expect(s.membership(hk.id, s.group(yl.id)!).kind).toBe("excluded");
     s.deleteCompany(hk);
     expect(s.company(hk.id)).toBeUndefined();

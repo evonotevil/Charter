@@ -1,3 +1,4 @@
+@layer base {
 .company-create-sheet > .sheet-head {
   padding: 24px 28px;
 }
@@ -30,8 +31,8 @@
   padding-top: 20px;
 }
 .company-create-sheet .v4-field { min-width: 0; gap: 4px; font-size: var(--fs-label); line-height: 1.25; }
-.company-create-sheet .v4-field > .select { font-weight: 700; }
-.company-create-sheet .v4-field > .t-meta { font-weight: 400; }
+.company-create-sheet .v4-field > .select { font-weight: var(--fw-title); }
+.company-create-sheet .v4-field > .t-meta { font-weight: var(--fw-regular); }
 .company-create-sheet .v4-field > .select:disabled {
   color: var(--muted);
   background-color: var(--surface-sunken);
@@ -41,7 +42,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px 16px;
 }
-.company-create-sheet .date-field { width: 100%; font-weight: 400; }
+.company-create-sheet .date-field { width: 100%; font-weight: var(--fw-regular); }
 .company-create-preview { grid-area: preview; }
 .company-preview-heading, .company-preview-schedule li {
   display: flex;
@@ -95,7 +96,7 @@
 }
 .company-create-sheet .newco-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 1119px) {
-  .company-create-sheet { max-width: min(544px, calc(100vw - 32px)); max-height: min(712px, calc(100vh - 32px)) !important; }
+  .company-create-sheet { max-width: min(544px, calc(100vw - 32px)); }
   .company-create-layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
@@ -113,4 +114,10 @@
 @media (max-width: 475px) {
   .company-field-pair, .company-create-sheet .newco-grid { grid-template-columns: minmax(0, 1fr); }
   .company-create-sheet > .sheet-head, .company-create-sheet > .sheet-body, .company-create-sheet > .sheet-foot { padding-inline: 16px; }
+}
+
+/* 5.6 多职务 */
+.nc-roles { padding-top: 6px; }
+.nc-role-name { width: 96px; flex: none; }
+
 }

@@ -18,13 +18,13 @@ export function PickChip({ label, title, children, className = "", style, width 
         {label}<Icon name="chevron.down" size={8} />
       </button>
       <Popover anchor={ref} open={open} onClose={() => setOpen(false)}>
-        <div className="col" style={{ minWidth: width, padding: 4, maxHeight: 380, overflow: "auto" }}>{children(() => setOpen(false))}</div>
+        <div className="col u-padding-4px u-max-height-380px u-overflow-auto" style={{ minWidth: width }}>{children(() => setOpen(false))}</div>
       </Popover>
     </>
   );
 }
 
-/** 公司的法域、实体类型、集团、状态四个标签（公司页头、信息卡、结构图详情共用）。 */
+/** 公司的法域、实体类型、品牌、状态四个标签（公司页头、信息卡、结构图详情共用）。 */
 export function CompanyChips({ c, chipClass = "" }: { c: Company; chipClass?: string }) {
   const { store, router } = useApp();
   const groups = [...store.data.groups].sort((a, b) => a.name.localeCompare(b.name));
@@ -32,7 +32,7 @@ export function CompanyChips({ c, chipClass = "" }: { c: Company; chipClass?: st
   const forms = store.jurisdiction(c.jurisdiction)?.entityForms ?? [];
   const groupLabel = mine.length
     ? mine.map((g) => g.name).join("、")
-    : "不属于集团";
+    : "未归入品牌";
   const g0 = mine[0];
   return (
     <>
@@ -40,19 +40,19 @@ export function CompanyChips({ c, chipClass = "" }: { c: Company; chipClass?: st
         {(close) => store.data.library.jurisdictions.map((j) => <PopoverRow key={j.code} title={`${j.code} ${j.name}`} checked={j.code === c.jurisdiction}
           onClick={() => { close(); if (j.code !== c.jurisdiction) store.editCompanyField(c, "jurisdiction", j.code, "法域"); }} />)}
       </PickChip>
-      <PickChip className={chipClass} label={c.entityForm || "实体类型未填"} title="点按修改实体类型" style={c.entityForm ? undefined : { color: "var(--muted)" }}>
+      <PickChip className={chipClass} label={c.entityForm || "公司类型未填"} title="点按修改实体类型" style={c.entityForm ? undefined : { color: "var(--muted)" }}>
         {(close) => forms.length ? forms.map((f) => <PopoverRow key={f} title={f} checked={f === c.entityForm} onClick={() => { close(); store.editCompanyField(c, "entityForm", f, "实体类型"); }} />)
-          : <span className="t-meta muted" style={{ padding: 10 }}>这个法域还没有实体类型清单，可在设置 → 档案清单里添加。</span>}
+          : <span className="t-meta muted u-padding-10px">这个法域还没有公司类型清单，可在设置 → 档案清单里添加。</span>}
       </PickChip>
-      <PickChip className={chipClass} title="点按修改集团归属" width={250}
+      <PickChip className={chipClass} title="点按修改品牌归属" width={250}
         style={mine.length ? undefined : { color: "var(--muted)" }}
         label={<>{mine.map((g) => <span key={g.id} className="v4-dot" style={{ background: store.brandColor(g) }} />)}{groupLabel}</>}>
         {(close) => <>
-          <span className="t-meta muted" style={{ padding: "6px 10px 4px" }}>归属集团（可多选）</span>
+          <span className="t-meta muted u-padding-6px-10px-4px">归属品牌（可多选）</span>
           {groups.map((g) => <PopoverRow key={g.id} title={g.name} checked={mine.some((x) => x.id === g.id)} onClick={() => { close(); store.toggleCompanyGroup(c.id, g.id); }} />)}
-          <PopoverRow title="不属于任何集团" checked={!mine.length} onClick={() => { close(); store.toggleCompanyGroup(c.id, null); }} />
-          <div className="hairline" style={{ margin: "4px 6px" }} />
-          <PopoverRow title="新建集团…" icon="plus" onClick={() => { close(); router.openSettings("groups", "new"); }} />
+          <PopoverRow title="不属于任何品牌" checked={!mine.length} onClick={() => { close(); store.toggleCompanyGroup(c.id, null); }} />
+          <div className="hairline u-margin-4px-6px" />
+          <PopoverRow title="新建品牌…" icon="plus" onClick={() => { close(); router.openSettings("groups", "new"); }} />
           {g0 && <PopoverRow title={`编辑“${g0.name}”…`} icon="pencil" onClick={() => { close(); router.openSettings("groups", g0.id); }} />}
         </>}
       </PickChip>

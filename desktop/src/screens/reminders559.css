@@ -1,3 +1,4 @@
+@layer base {
 .reminder-settings-559 {
   gap: 16px;
 }
@@ -36,7 +37,7 @@
 .next-reminder-559.empty .next-reminder-time-559 {
   color: var(--ink);
   font-size: var(--fs-body);
-  font-weight: 600;
+  font-weight: var(--fw-strong);
 }
 
 .next-reminder-copy-559 {
@@ -49,13 +50,13 @@
 .next-reminder-time-559 {
   color: var(--green-text);
   font-size: var(--fs-title);
-  font-weight: 800;
+  font-weight: var(--fw-title);
   font-variant-numeric: tabular-nums;
 }
 
 .next-reminder-item-559 {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--fw-strong);
   overflow-wrap: anywhere;
 }
 
@@ -68,7 +69,7 @@
 
 .next-reminder-dates dd {
   margin: 2px 0 0;
-  font-weight: 700;
+  font-weight: var(--fw-title);
   font-variant-numeric: tabular-nums;
 }
 
@@ -114,7 +115,7 @@
   margin: 0 -9px 0 -4px;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: var(--radius-pill);
 }
 
 .v4-chip .reminder-day-remove-559:hover {
@@ -148,7 +149,7 @@
   width: 32px;
   height: 32px;
   flex: none;
-  border-radius: 10px;
+  border-radius: var(--radius-input);
   background: var(--band);
   color: var(--ink);
 }
@@ -210,4 +211,6 @@
   .permission-actions-559 .btn {
     width: auto;
   }
+}
+
 }

@@ -1,5 +1,5 @@
-// 5.3 材料范围：法定应有（模板建议）/ 由我保管（保管范围）/ Charter 实有（已归档）分开。
-// 完整度只算“我负责”∩“已归档”；没配置过范围的显示“未配置材料范围”。
+// 5.3 文件范围：法定应有（模板建议）/ 由我保管（保管范围）/ Charter 实有（已归档）分开。
+// 完整度只算“我负责”∩“已归档”；没配置过范围的显示“未设置文件范围”。
 
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { type ArchiveItem, type Custody, type NodeRef, archiveItemName, completeness, custodies, custodyHint, custodyLabel, hasFile, inView, ref, refKey, uuid } from "../domain/models";
@@ -24,7 +24,7 @@ export function FileViewToggle() {
     <button className={v === x ? "on" : ""} aria-pressed={v === x} title={hint} onClick={() => setFileView(x)}
       style={v === x ? { background: "var(--seg-on)", color: "var(--seg-on-text)", boxShadow: "0 0 0 2px var(--green-soft-line)" } : undefined}>{label}</button>
   );
-  return <div className="seg" role="group" aria-label="文件视图">{b("held", "已有材料", "只列已经归档的文件")}{b("review", "完整性审阅", "列出“我负责”里缺的、待确认的和中介保管的")}</div>;
+  return <div className="seg" role="group" aria-label="文件视图">{b("held", "已有文件", "只列已经归档的文件")}{b("review", "完整性审阅", "列出需要但还缺的，以及需要处理的文件")}</div>;
 }
 
 // MARK: 状态
@@ -41,40 +41,6 @@ export function itemStatus(i: ArchiveItem): StatusView {
   }
 }
 
-/** 单个条目的保管范围选择。 */
-export function CustodyChip({ owner, item }: { owner: NodeRef; item: ArchiveItem }) {
-  const { store } = useApp();
-  return (
-    <PickChip label={<span><span className="muted" style={{ fontWeight: 500 }}>保管 </span>{custodyLabel[item.custody]}{item.explicit ? "" : <span className="muted" style={{ fontWeight: 500 }}>（未设置）</span>}</span>} title="由谁保管：只有“我负责”的缺项才算缺件" width={260}
-      className="outline custody-chip">
-      {(close) => <>
-        {custodies.map((c) => <PopoverRow key={c} title={custodyLabel[c]} trailing={c === item.custody && item.explicit ? "✓" : undefined} checked={c === item.custody}
-          onClick={() => { close(); store.setCustody([owner], [item.typeID], c); }} />)}
-        {item.explicit && <><div className="hairline" style={{ margin: "4px 6px" }} /><PopoverRow title="恢复默认" icon="arrow.uturn.backward" onClick={() => { close(); store.setCustody([owner], [item.typeID], null); }} /></>}
-        <span className="t-meta muted" style={{ display: "block", padding: "6px 10px", maxWidth: 240 }}>{custodyHint[item.custody]}</span>
-      </>}
-    </PickChip>
-  );
-}
-
-/** “我负责 x/y · 中介保管 n · 待确认 m”，未配置时提示去设置。 */
-export function ScopeSummary({ counts, onConfigure, compact }: { counts: ReturnType<ReturnType<typeof useApp>["store"]["companyCounts"]>; onConfigure: () => void; compact?: boolean }) {
-  const pct = completeness(counts);
-  if (!counts.configured) return (
-    <span className="row gap8 wrap"><Pill text="未配置材料范围" kind="neutral" /><span className="t-meta muted">已归档 {counts.docs} 份{counts.docs !== counts.files ? ` · ${counts.files} 类` : ""}</span>
-      {!compact && <button className="link t-meta" onClick={onConfigure}>设置范围</button>}</span>
-  );
-  return (
-    <span className="row gap10 wrap">
-      {pct !== null ? <><ProgressTrack value={pct} width={compact ? 64 : 120} /><span className="t-meta num">我负责 <b>{counts.held}/{counts.total}</b> 类{counts.missing ? ` · 缺 ${counts.missing} 类` : " · 齐全"}</span></>
-        : <span className="t-meta muted">没有“我负责”的条目</span>}
-      {!compact && counts.agent > 0 && <span className="t-meta muted">中介保管 {counts.agent}</span>}
-      {!compact && counts.pending > 0 && <span className="t-meta amber-text">待确认 {counts.pending}</span>}
-      {!compact && <button className="link t-meta" onClick={onConfigure}>调整范围</button>}
-    </span>
-  );
-}
-
 /** 两种视图下的条目列表。row 由调用方渲染一行（含上传、查看）。 */
 export function ScopedItems({ items, view, row, empty }: { items: ArchiveItem[]; view: "held" | "review"; row: (i: ArchiveItem) => ReactNode; empty: ReactNode }) {
   const [showAgent, setShowAgent] = useState(false);
@@ -88,22 +54,24 @@ export function ScopedItems({ items, view, row, empty }: { items: ArchiveItem[];
   const agent = items.filter((i) => i.custody === "agent" && !hasFile(i.state));
   const ok = items.filter((i) => hasFile(i.state) && i.state.kind === "valid");
   const group = (title: string, list: ArchiveItem[], hint?: string) => list.length > 0 && (
-    <div className="col" style={{ marginTop: 8 }}>
-      <span className="t-label" style={{ padding: "6px 0" }}>{title} · {list.length}{hint ? <span className="muted" style={{ fontWeight: 500 }}>　{hint}</span> : null}</span>
+    <div className="col u-margin-top-8px">
+      <span className="t-label u-padding-6px-0">{title} · {list.length}{hint ? <span className="muted u-font-weight-fw-regular">　{hint}</span> : null}</span>
       {list.map(row)}
     </div>
   );
   return <div className="col">
-    {group("我负责但还没有", missing)}
+    {group("需要但还没有", missing)}
     {group("已归档但需要处理", attention)}
-    {group("待确认", pending, "决定是否由你保管；法域模板建议的条目也在这里")}
-    {agent.length > 0 && <>{showAgent ? group("中介保管", agent) : <button className="link t-meta" style={{ alignSelf: "flex-start", marginTop: 8 }} onClick={() => setShowAgent(true)}>显示中介保管的 {agent.length} 项</button>}</>}
+    {group("待确认", pending, "决定是否由你保管；法域模板建议的文件类型也在这里")}
     {group("已归档", ok)}
     {!missing.length && !attention.length && !pending.length && !agent.length && !ok.length && empty}
   </div>;
 }
 
-// MARK: 批量设置材料范围
+// MARK: 批量设置文件范围
+// rc.9：只有“需要 / 不适用或不归我保管”两种（5.6 起取消多级保管范围）
+const NEED_LABEL = { mine: "需要", na: "不适用或不归我保管" } as const;
+const NEED_OPTIONS: [string, string][] = [["mine", NEED_LABEL.mine], ["na", NEED_LABEL.na]];
 
 export function ScopeSheet({ kind: initialKind, owners: initialOwners, onClose }: { kind: "company" | "person"; owners?: string[]; onClose: () => void }) {
   const { store } = useApp();
@@ -131,8 +99,8 @@ export function ScopeSheet({ kind: initialKind, owners: initialOwners, onClose }
   // 所选对象现在的保管范围：一致时显示该值，不一致时写“各不相同”
   const currentOf = (typeID: string) => {
     if (!refs.length) return "—";
-    const vals = new Set(refs.map((r) => (r.kind === "company" ? (store.company(r.id) ? store.archive(store.company(r.id)!) : []) : store.personArchive(r.id)).find((i) => i.typeID === typeID)?.custody ?? "pending"));
-    return vals.size === 1 ? custodyLabel[[...vals][0]] : "各不相同";
+    const vals = new Set(refs.map((r) => ((r.kind === "company" ? (store.company(r.id) ? store.archive(store.company(r.id)!) : []) : store.personArchive(r.id)).find((i) => i.typeID === typeID)?.custody === "na" ? "na" : "mine")));
+    return vals.size === 1 ? NEED_LABEL[[...vals][0] as "mine" | "na"] : "各不相同";
   };
   const switchKind = (k: "company" | "person") => { setKind(k); setOwners(new Set()); setPlan({}); setPicked(new Set()); setPreview(false); };
   const savePreset = () => {
@@ -144,18 +112,18 @@ export function ScopeSheet({ kind: initialKind, owners: initialOwners, onClose }
   const toggleAll = (on: boolean) => setOwners(new Set(on ? list.map((x) => x.id) : []));
   return (
     <Modal onClose={onClose}>
-      <SheetScaffold title="设置材料范围" width={980} height={760}
-        subtitle="左边选对象，右边给条目定“由谁保管”，可以勾选多个条目一次设定。只有“我负责”的缺项才算缺件；中介保管单独计数；不在范围和不适用的不显示。"
-        leading={<span className="t-meta muted">{refs.length ? `${refs.length} 个对象 × ${Object.keys(plan).length} 个条目 · 将改动 ${changes.length} 处` : "先在左边选对象"}</span>}
+      <SheetScaffold title="设置文件范围" width={980} height={760}
+        subtitle="给多家公司或多个人一次设定哪些常备文件需要。不适用或不归你保管的设为“不适用”，不算缺件。"
+        leading={<span className="t-meta muted">{refs.length ? `${refs.length} 个对象 × ${Object.keys(plan).length} 个文件类型 · 将改动 ${changes.length} 处` : "先在左边选对象"}</span>}
         trailing={<>
           <Button onClick={onClose}>取消</Button>
           {preview ? <><Button onClick={() => setPreview(false)}>返回修改</Button><Button kind="primary" disabled={!changes.length} onClick={apply}>应用 {changes.length} 处修改</Button></>
             : <Button kind="primary" disabled={!changes.length} onClick={() => setPreview(true)}>预览修改</Button>}
         </>}>
         {preview ? <ChangePreview changes={changes} /> : (
-          <div className="row" style={{ gap: 20, alignItems: "flex-start" }}>
-            <div className="col gap8" style={{ width: 320, flex: "none" }}>
-              <div className="seg" style={{ alignSelf: "flex-start" }}>
+          <div className="row u-gap-20px u-align-items-flex-start">
+            <div className="col gap8 u-width-320px u-flex-none">
+              <div className="seg u-align-self-flex-start">
                 {(["company", "person"] as const).map((k) => <button key={k} className={kind === k ? "on" : ""} style={kind === k ? { background: "var(--seg-on)", color: "var(--seg-on-text)", boxShadow: "0 0 0 2px var(--green-soft-line)" } : undefined} onClick={() => switchKind(k)}>{k === "company" ? "公司" : "人员"}</button>)}
               </div>
               <div className="row gap8">
@@ -163,39 +131,39 @@ export function ScopeSheet({ kind: initialKind, owners: initialOwners, onClose }
                 <button className="link t-meta" onClick={() => toggleAll(false)}>清除</button>
                 <button className="link t-meta" onClick={() => setOwners(new Set(list.filter((x) => !x.configured).map((x) => x.id)))}>选未配置的</button>
               </div>
-              <div className="col scroll card flush" style={{ maxHeight: 460, padding: 6 }}>
+              <div className="col scroll card flush u-max-height-460px u-padding-6px">
                 {list.map((x) => (
-                  <label key={x.id} className="row gap8" style={{ padding: "6px 8px", borderRadius: "var(--r-input)", cursor: "pointer" }}>
+                  <label key={x.id} className="row gap8 u-padding-6px-8px u-border-radius-r-input u-cursor-pointer">
                     <Checkbox checked={owners.has(x.id)} onChange={(on) => setOwners((s) => { const n = new Set(s); if (on) n.add(x.id); else n.delete(x.id); return n; })} />
-                    <span className="col grow" style={{ minWidth: 0 }}><span className="ellipsis" style={{ fontWeight: 600 }}>{x.name}</span><span className="t-meta muted ellipsis">{x.sub}</span></span>
+                    <span className="col grow u-min-width-0"><span className="ellipsis u-font-weight-fw-strong">{x.name}</span><span className="t-meta muted ellipsis">{x.sub}</span></span>
                     {!x.configured && <Pill text="未配置" kind="neutral" />}
                   </label>
                 ))}
               </div>
             </div>
-            <div className="col gap12 grow" style={{ minWidth: 0 }}>
+            <div className="col gap12 grow u-min-width-0">
               <div className="row gap8 wrap">
                 <span className="t-label">套用方案</span>
                 <SelectField<string> minWidth={200} placeholder={presets.filter((p) => p.kind === kind).length ? "选择已保存的方案" : "还没有保存过方案"} value=""
                   options={presets.filter((p) => p.kind === kind).map((p) => [p.id, p.name] as [string, string])}
                   onChange={(id) => { const p = presets.find((x) => x.id === id); if (p) setPlan({ ...p.plan }); }} />
                 <span className="spacer" />
-                <TextField value={presetName} onChange={setPresetName} placeholder="方案名称，例如：远澜集团默认" width={220} />
+                <TextField value={presetName} onChange={setPresetName} placeholder="方案名称，例如：远澜品牌默认" width={220} />
                 <Button size="small" disabled={!presetName.trim() || !Object.keys(plan).length} onClick={savePreset}>保存为方案</Button>
               </div>
-              <div className="row gap10 wrap" style={{ padding: "8px 12px", borderRadius: "var(--r-control)", background: "var(--surface-sunken)" }}>
-                <span className="t-meta" style={{ fontWeight: 700 }}>{picked.size ? `已勾选 ${picked.size} 个条目` : "勾选条目后可以一次设定"}</span>
+              <div className="row gap10 wrap u-padding-8px-12px u-border-radius-r-control u-background-surface-sunken">
+                <span className="t-meta u-font-weight-fw-strong">{picked.size ? `已勾选 ${picked.size} 个文件类型` : "勾选条目后可以一次设定"}</span>
                 <SelectField<string> minWidth={170} disabled={!picked.size} placeholder="批量设为…" value="__none"
-                  options={[...custodies.map((c) => [c, custodyLabel[c]] as [string, string]), ["keep", "本次不改"]]}
+                  options={[...NEED_OPTIONS, ["keep", "本次不改"]]}
                   onChange={(c) => { setPlan((p) => { const n = { ...p }; for (const id of picked) { if (c !== "keep") n[id] = c as Custody; else delete n[id]; } return n; }); setPicked(new Set()); }} />
                 <span className="spacer" />
-                <span className="t-meta muted num">{refs.length ? `${refs.length} 个对象 × ${Object.keys(plan).length} 个条目，共改 ${changes.length} 处` : "先在左边选对象"}</span>
+                <span className="t-meta muted num">{refs.length ? `${refs.length} 个对象 × ${Object.keys(plan).length} 个文件类型，共改 ${changes.length} 处` : "先在左边选对象"}</span>
               </div>
-              <div className="card flush scroll" style={{ maxHeight: 470 }}>
+              <div className="card flush scroll u-max-height-470px">
                 <table className="table">
                   <thead><tr>
-                    <th style={{ width: 36 }}><Checkbox checked={!!types.length && picked.size === types.length} onChange={(on) => setPicked(new Set(on ? types : []))} ariaLabel="勾选全部条目" /></th>
-                    <th>条目</th><th>现在</th><th style={{ width: 200 }}>改为</th>
+                    <th className="u-width-36px"><Checkbox checked={!!types.length && picked.size === types.length} onChange={(on) => setPicked(new Set(on ? types : []))} ariaLabel="勾选全部文件类型" /></th>
+                    <th>文件类型</th><th>现在</th><th className="u-width-200px">改为</th>
                   </tr></thead>
                   <tbody>
                     {types.map((id) => {
@@ -203,10 +171,10 @@ export function ScopeSheet({ kind: initialKind, owners: initialOwners, onClose }
                       return (
                         <tr key={id}>
                           <td><Checkbox checked={picked.has(id)} onChange={(on) => setPicked((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; })} ariaLabel={`勾选 ${name}`} /></td>
-                          <td><span className="col"><span style={{ fontWeight: 600 }}>{name}</span><span className="t-meta muted">{store.docType(id)?.category}</span></span></td>
+                          <td><span className="col"><span className="u-font-weight-fw-strong">{name}</span><span className="t-meta muted">{store.docType(id)?.category}</span></span></td>
                           <td><span className="t-meta muted">{cur}</span></td>
-                          <td><SelectField<string> minWidth={180} value={plan[id] ?? ""} ariaLabel={`${name}：由谁保管`}
-                            options={[["", "本次不改"], ...custodies.map((c) => [c, custodyLabel[c]] as [string, string])]}
+                          <td><SelectField<string> minWidth={180} value={plan[id] ?? ""} ariaLabel={`${name}：是否需要`}
+                            options={[["", "本次不改"], ...NEED_OPTIONS]}
                             onChange={(c) => setPlan((p) => { const n = { ...p }; if (c) n[id] = c as Custody; else delete n[id]; return n; })} /></td>
                         </tr>
                       );
@@ -228,9 +196,9 @@ function ChangePreview({ changes }: { changes: { owner: NodeRef; typeID: string;
   for (const c of changes) byOwner.set(refKey(c.owner), [...(byOwner.get(refKey(c.owner)) ?? []), c]);
   return (
     <div className="col gap12">
-      <Note tone="info">下面是将要写入的修改。应用后可以在提示条里一键撤销，也可以在设置 → 备份与恢复回到之前的快照。文件本身不会被移动或删除。</Note>
+      <Note tone="info">将写入以下修改，之后可撤销。不会移动或删除文件。</Note>
       {[...byOwner.entries()].map(([k, list]) => (
-        <div key={k} className="card" style={{ padding: 16, gap: 6 }}>
+        <div key={k} className="card u-padding-16px u-gap-6px">
           <span className="t-row">{store.nameOf(list[0].owner)}</span>
           {list.map((c) => <span key={c.typeID} className="row gap8 t-meta"><span className="grow">{store.docType(c.typeID)?.name}</span><span className="muted">{custodyLabel[c.from]}</span><Icon name="arrow.right" size={11} /><b>{custodyLabel[c.to]}</b></span>)}
         </div>
@@ -240,3 +208,43 @@ function ChangePreview({ changes }: { changes: { owner: NodeRef; typeID: string;
 }
 
 export { archiveItemName };
+
+/**
+ * rc.8（P1-3）：设置这家公司需要哪些材料（一次改多项）。沿用 5.6 的“需要 / 不适用”：
+ * 取消勾选 = 不适用或不归我保管（例如由中介保管），不算缺件；完整的法域清单仍在“常备文件”里可查看。
+ */
+export function CompanyNeedsSheet({ companyID, onClose }: { companyID: string; onClose: () => void }) {
+  const { store } = useApp();
+  const c = store.company(companyID);
+  const items = c ? store.archive(c) : [];
+  const [need, setNeed] = useState<Set<string>>(() => new Set(items.filter((i) => i.custody !== "na").map((i) => i.typeID)));
+  if (!c) return null;
+  const save = () => {
+    const owner = ref("company", c.id);
+    const off = items.filter((i) => !need.has(i.typeID) && i.custody !== "na").map((i) => i.typeID);
+    const on = items.filter((i) => need.has(i.typeID) && i.custody === "na").map((i) => i.typeID);
+    if (off.length) store.setCustody([owner], off, "na");
+    if (on.length) store.setCustody([owner], on, null);
+    onClose();
+  };
+  const count = items.filter((i) => need.has(i.typeID)).length;
+  return (
+    <Modal onClose={onClose}>
+      <SheetScaffold title="这家公司需要哪些材料" subtitle={c.name} width={560} onCloseButton={onClose}
+        leading={<span className="t-meta muted">需要 {count} 项，其余不算缺件</span>}
+        trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" onClick={save}>保存</Button></>}>
+        <div className="col gap12">
+          <span className="t-meta muted">取消勾选 = 不适用或不归我保管（例如原件在代理那里），不算缺件；完整的法域清单仍可在“常备文件”里查看。</span>
+          <div className="col panel-soft needs-list">
+            {items.map((i) => { const on = need.has(i.typeID); return (
+              <label key={i.typeID} className="row gap10 needs-row">
+                <Checkbox checked={on} onChange={(v) => setNeed((s) => { const n = new Set(s); if (v) n.add(i.typeID); else n.delete(i.typeID); return n; })} ariaLabel={archiveItemName(i)} />
+                <span className={`grow ellipsis t-row ${on ? "" : "muted"}`}>{archiveItemName(i)}</span>
+                {on ? (hasFile(i.state) ? <Pill text="已上传" kind="valid" /> : <span className="t-meta amber-text">还没有</span>) : <span className="t-meta faint">不适用或不归我保管</span>}
+              </label>); })}
+          </div>
+        </div>
+      </SheetScaffold>
+    </Modal>
+  );
+}
