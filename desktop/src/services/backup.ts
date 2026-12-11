@@ -112,6 +112,60 @@ export function safeEntryName(name: string, os: "mac" | "windows" | "linux" | "w
   if (parts.some((x) => !x || x === ".." || x === "." || x.includes(":"))) return false;
   return name === MANIFEST || name === "templates.json" || (parts.length >= 2 && ROOTS.has(parts[0]));
 }
+const WIN_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+/** 5.6.1：把一段文件名改成这台电脑能存的名字。Windows 不允许 \ : * ? " < > | 、控制字符和 CON 等保留名。 */
+function portableSegment(seg: string, os: string): string {
+  if (os !== "windows") return seg;
+  // 结尾的点和空格不改：Charter 在 Windows 上建的“XX Pte. Ltd.”文件夹也是这样，读写路径一致
+  let out = seg.replace(/[\\:*?"<>|\u0000-\u001f]/g, "-");
+  if (WIN_RESERVED.test(out)) out = `_${out}`;
+  return out;
+}
+/**
+ * 5.6.1：给备份里的每个文件定恢复到这台电脑上的名字。
+ * 在 Mac 上合法、在 Windows 上不能用的名字（例如文件名里带 \）会被改成可用的名字，而不是整份拒绝；
+ * 真正想跳出数据文件夹的路径（..、绝对路径、盘符）仍然返回 null。
+ */
+export function portableEntryName(name: string, os: "mac" | "windows" | "linux" | "web" = "windows"): string | null {
+  if (!name || name.includes("\0") || /^[a-zA-Z]:/.test(name) || name.startsWith("/") || name.startsWith("\\")) return null;
+  const parts = name.split("/");
+  if (parts.some((x) => !x || x === ".." || x === ".")) return null;
+  // 在 Windows 上 \ 也会被当作分隔符：按它拆开后任何一段是 .. 或 . 都算越界
+  if (os === "windows" && parts.some((x) => x.split("\\").some((y) => y === ".." || y === "."))) return null;
+  if (!(name === MANIFEST || name === "templates.json" || (parts.length >= 2 && ROOTS.has(parts[0])))) return null;
+  if (parts[0] === "data" || name === MANIFEST || name === "templates.json") return safeEntryName(name, os) ? name : null;
+  return [parts[0], ...parts.slice(1).map((x) => portableSegment(x, os))].join("/");
+}
+/** 5.6.1：给整份备份定恢复名；改名后撞名（Windows 不分大小写）时加 (2)、(3)。 */
+export function planRestoreNames(names: string[], os: "mac" | "windows" | "linux" | "web"): { map: Map<string, string>; bad: string[] } {
+  const map = new Map<string, string>(), bad: string[] = [], used = new Set<string>();
+  const key = (x: string) => (os === "windows" || os === "mac" ? x.toLowerCase() : x);
+  for (const n of names) if (portableEntryName(n, os) === n) used.add(key(n));
+  for (const n of names) {
+    const target = portableEntryName(n, os);
+    if (target === null) { bad.push(n); continue; }
+    if (target === n) { map.set(n, n); continue; }
+    let t = target, i = 2;
+    const dot = target.lastIndexOf("."), slash = target.lastIndexOf("/");
+    const [base, ext] = dot > slash ? [target.slice(0, dot), target.slice(dot)] : [target, ""];
+    while (used.has(key(t))) t = `${base} (${i++})${ext}`;
+    used.add(key(t)); map.set(n, t);
+  }
+  return { map, bad };
+}
+/** 把档案记录 JSON 里指向旧名字的路径换成新名字。 */
+export function renamePathsInJSON(text: string, renames: [string, string][]): string {
+  if (!renames.length) return text;
+  const v = JSON.parse(text) as unknown;
+  const table = new Map(renames);
+  const fix = (x: unknown): unknown => {
+    if (typeof x === "string") return table.get(x) ?? x;
+    if (Array.isArray(x)) return x.map(fix);
+    if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, fix(y)]));
+    return x;
+  };
+  return JSON.stringify(fix(v), null, 2);
+}
 const ARRAY_FILES = new Set(["companies", "people", "holdings", "appointments", "parties", "documents", "obligations", "changes", "groups", "requests", "inbox", "trash", "sends"]);
 /** 检查一份数据文件的结构：集合必须是对象数组，设置必须是对象。 */
 export function checkDataFile(name: string, value: unknown): string | null {
@@ -214,13 +268,13 @@ export async function restoreBackup(s: Store, b: OpenedBackup) {
   const f = s.folder;
   // 先把备份全部读进内存并校验路径和结构，确认完好后才动数据文件夹。
   // JSZip 会把含“..”的名字规范化后放进 name；安全判断必须读取原始名字，不能只检查规范化结果。
-  const bad = Object.values(b.zip.files)
-    .filter((entry) => {
-      if (entry.dir) return false;
-      const original = entry.unsafeOriginalName ?? entry.name;
-      return original !== entry.name || !safeEntryName(original, p.os);
-    })
-    .map((entry) => entry.unsafeOriginalName ?? entry.name);
+  const entries = Object.values(b.zip.files).filter((entry) => !entry.dir);
+  const normalized = entries.filter((entry) => (entry.unsafeOriginalName ?? entry.name) !== entry.name).map((entry) => entry.unsafeOriginalName ?? entry.name);
+  // 5.6.1：Mac 上合法但这台电脑存不了的文件名（例如带 \）改名恢复，记录里的路径一起改
+  const plan = planRestoreNames(entries.map((entry) => entry.name), p.os);
+  const bad = [...normalized, ...plan.bad];
+  const renames = [...plan.map].filter(([a, c]) => a !== c);
+  const target = (name: string) => plan.map.get(name) ?? name;
   if (bad.length) { s.setError(`这份备份含有不安全的文件路径（${bad[0]}${bad.length > 1 ? ` 等 ${bad.length} 个` : ""}），已拒绝恢复。当前数据未改动。`); return; }
   const dataFiles: { name: string; text: string }[] = [];
   for (const e of b.zip.file(/^data\/[^/]+\.json$/)) {
@@ -229,7 +283,7 @@ export async function restoreBackup(s: Store, b: OpenedBackup) {
     try { v = JSON.parse(text); } catch { s.setError(`备份里的 ${e.name} 已损坏，没有恢复。当前数据未改动。`); return; }
     const why = checkDataFile(e.name.slice(5), v);
     if (why) { s.setError(`这份备份里的 ${why}，无法载入，没有恢复。当前数据未改动。`); return; }
-    dataFiles.push({ name: e.name.slice(5), text });
+    dataFiles.push({ name: e.name.slice(5), text: renamePathsInJSON(text, renames) });
   }
   if (!dataFiles.some((x) => x.name === "companies.json")) { s.setError("这份备份缺少公司数据（companies.json），没有恢复。当前数据未改动。"); return; }
   let snap: DataSnapshot | null = null, overwritten = 0;
@@ -241,7 +295,7 @@ export async function restoreBackup(s: Store, b: OpenedBackup) {
       snap = await s.createSnapshot("恢复备份前");
       // 5.5.5：会被覆盖的归档文件也存进这份快照，从快照恢复时放回
       for (const e of b.zip.file(/^(files|group-icons|inbox|trash)\//)) {
-        const parts = e.name.split("/"), dest = p.join(f.root, ...parts);
+        const parts = target(e.name).split("/"), dest = p.join(f.root, ...parts);
         if ((await p.stat(dest)).exists) {
           const keep = p.join(snap.folder, "overwritten", ...parts);
           await p.mkdirs(p.join(snap.folder, "overwritten", ...parts.slice(0, -1)));
@@ -263,7 +317,7 @@ export async function restoreBackup(s: Store, b: OpenedBackup) {
     if (tplText) await p.writeText(f.templatesFile, tplText);
     for (const e of b.zip.file(/^(files|group-icons|inbox|trash)\//)) {
       if (skip.has(e.name)) continue; // beta.31：损坏的文件不写入，原位置保留现有文件（如果有）
-      const dest = p.join(f.root, ...e.name.split("/"));
+      const dest = p.join(f.root, ...target(e.name).split("/"));
       if (!dest.startsWith(f.root)) throw new Error(`不安全的文件路径：${e.name}`);
       await p.writeBytes(dest, await e.async("uint8array"));
     }
@@ -282,7 +336,7 @@ export async function restoreBackup(s: Store, b: OpenedBackup) {
   // 旧版备份没有待整理和废纸篓的文件：去掉指向不存在文件的记录
   const dropped = await dropDanglingLifecycle(s);
   s.onDataCleared?.();
-  s.showToast(`已从备份恢复：${b.info.companies} 家公司、${b.info.documents} 份文件。${overwritten ? `恢复前会被覆盖的 ${overwritten} 个文件已存进快照。` : ""}${dropped ? `另有 ${dropped} 条待整理或废纸篓记录找不到文件，已略过。` : ""}`);
+  s.showToast(`已从备份恢复：${b.info.companies} 家公司、${b.info.documents} 份文件。${renames.length ? `${renames.length} 个文件名这台电脑不支持，已改名保存。` : ""}${overwritten ? `恢复前会被覆盖的 ${overwritten} 个文件已存进快照。` : ""}${dropped ? `另有 ${dropped} 条待整理或废纸篓记录找不到文件，已略过。` : ""}`);
 }
 
 async function dropDanglingLifecycle(s: Store): Promise<number> {
