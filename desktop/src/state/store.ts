@@ -13,7 +13,7 @@ import {
   archiveCounts, type Custody, type EvidenceLink, custodyFromMark, custodyLabel, changeKindLabel, companyStatusLabel, emptyArchive, hasFile, inView, isActiveOn, isNotApplicable, itemMarkLabel,
   latinPad, newPerson, normalizedStatus, pendingTypeIDs, ref, refKey, sameRef, typeAppliesTo, uuid, latinPadStart, brandPalette } from "../domain/models";
 import {
-  type Chain, type Freshness, type Obligation, type OwnershipBreakdown, adjustDay, breakdown, chainPaths, computeObligations,
+  type Chain, type Freshness, type Obligation, type OwnershipBreakdown, eventDeadlines, breakdown, chainPaths, computeObligations,
   explainObligation, freshnessNeedsAttention, freshnessOf, freshnessRank, obligationStatus, openObligations as openOf,
   percentLabel, portfolio, ruleTrust, scheduleSummary, validateHoldings,
 } from "../domain/engine";
@@ -26,6 +26,8 @@ import {
 } from "../domain/normalize";
 import { platform, type CalendarSyncResult, type CloudKind } from "../platform/platform";
 import { sha256File } from "../services/hash";
+import { safeEntryName } from "../services/backup";
+import { previewAddressChange, type AddressChangeRequest, type AddressWrite, type AddressWriteResult } from "./addressChanges";
 import { filingFollowUp, lastConfirmedContact } from "../domain/filingFollowUp";
 import { FilingDrafts, type FilingDraftHandle } from "./filingDrafts";
 import { resolveFilingTarget, type FilingTargetRequest, type FilingTargetResult } from "../domain/filingTarget";
@@ -137,6 +139,8 @@ export class Store {
   private listeners = new Set<() => void>();
   private lastLoaded: Record<string, number | null> = {};
   private writeQueue: Promise<void> = Promise.resolve();
+  /** 补偿回滚失败后，禁止排队中的旧任务继续写盘，直到明确重新载入档案。 */
+  private recoveryRequired = false;
   /** 快照串行执行，避免启动时每日快照和用户操作在同一秒写进同一目录。 */
   private snapshotQueue: Promise<void> = Promise.resolve();
   private loadGeneration = 0;
@@ -297,6 +301,8 @@ export class Store {
     this.loadFailed = true;
     this.emit();
     try {
+      // 不在多集合写入或回滚中途读取半份档案。
+      await this.flushWrites();
       this.deviceName = await platform().deviceName();
       const f = this.folder;
       try { this.cloud = (await platform().cloudKind?.(f.root)) ?? null; } catch { this.cloud = null; }
@@ -330,6 +336,7 @@ export class Store {
       this.data = next;
       this.lastLoaded = modified;
       this.undoStack = []; this.redoStack = [];
+      this.recoveryRequired = false;
       this.loadFailed = false;
       this.isLoading = false;
       this.errorMessage = null;
@@ -360,11 +367,12 @@ export class Store {
 
   /** 回到前台或文件夹有变化时：另一台设备改过数据就重新载入。 */
   async reloadIfChangedElsewhere() {
-    if (this.isLoading || this.isImporting) return;
+    if (this.isLoading || this.isImporting || this.recoveryRequired) return;
     // 5.5.5：先等本机排队中的保存写完，免得读到写了一半的文件，或载入后又被旧的保存覆盖
     await this.flushWrites();
-    if (this.isLoading || this.isImporting) return;
+    if (this.isLoading || this.isImporting || this.recoveryRequired) return;
     const now = await this.folder.modificationDates();
+    if (this.recoveryRequired) return;
     const today = D.today();
     const dayChanged = today !== this.today;
     this.today = today;
@@ -383,6 +391,7 @@ export class Store {
     // 5.5.5：写入目标在排队时就固定；文件夹切换后，旧任务不会写进新文件夹
     const folder = this.folder;
     const job = async () => {
+      if (this.recoveryRequired) return;
       for (const p of ps) {
         try {
           if (p === "library") { await folder.saveTemplates(snapshot.library); if (folder === this.folder) this.lastLoaded.templates = (await folder.modificationDates()).templates; }
@@ -426,21 +435,32 @@ export class Store {
   }
   async retrySave() { await this.ensureSaved("继续"); this.emit(); }
 
+  /** 把整个事务排进保存队列，包括失败时的回滚。后续保存、切换和备份均等它结束。 */
+  private enqueueWrite<T>(job: () => Promise<T>): Promise<T> {
+    const result = this.writeQueue.then(job, job);
+    this.writeQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
   /** 多个集合作为一次事务写入：失败时回滚已写的集合，并保持内存里的旧数据。 */
   async persistCollections(next: Partial<Data>) {
     if (this.loadFailed || this.isLoading) throw unavailableError();
     const writes: [string, unknown][] = [];
     for (const [k, v] of Object.entries(next) as [Part, unknown][]) if (k !== "library") writes.push([fileOf[k as Exclude<Part, "library">], v]);
-    await (this.writeQueue = this.writeQueue.then(() => undefined, () => undefined));
     const folder = this.folder;
-    try { await folder.saveCollections(writes); }
-    catch (e) {
-      if (e instanceof CollectionSaveError && e.rollbackFailures.length) this.loadFailed = true;
-      throw e;
-    }
-    for (const [name] of writes) this.lastLoaded[name] = await this.folder.modificationDate(name);
-    if (next.library) { await this.folder.saveTemplates(next.library); this.lastLoaded.templates = (await this.folder.modificationDates()).templates; }
-    this.onSaved?.();
+    const before = this.data;
+    return this.enqueueWrite(async () => {
+      if (folder !== this.folder || this.loadFailed || this.isLoading ||
+        (Object.keys(next) as Part[]).some(k => before[k] !== this.data[k])) throw unavailableError();
+      try { await folder.saveCollections(writes); }
+      catch (e) {
+        if (e instanceof CollectionSaveError && e.rollbackFailures.length) this.recoveryRequired = this.loadFailed = true;
+        throw e;
+      }
+      for (const [name] of writes) this.lastLoaded[name] = await folder.modificationDate(name);
+      if (next.library) { await folder.saveTemplates(next.library); this.lastLoaded.templates = (await folder.modificationDates()).templates; }
+      this.onSaved?.();
+    });
   }
 
   /** 修改数据。返回改动过的集合。label 不为空时登记一步撤销。 */
@@ -1618,6 +1638,60 @@ export class Store {
 
   // MARK: Charter 4 就地编辑：直接改，自动记入变更历史（事件型申报会按变更自动出现在到期里）
 
+  previewAddressChange(input: AddressChangeRequest) {
+    return previewAddressChange(this, input, this.writeAddressChange);
+  }
+
+  private writeAddressChange: AddressWrite = (session, prepare, evidenceID) => this.enqueueWrite(async (): Promise<AddressWriteResult> => {
+    const available = () => !this.isLoading && !this.loadFailed && !this.isImporting && !this.unsaved.size;
+    if (session !== this.filingSession) return { kind: "sessionMismatch" };
+    if (!available()) return { kind: "unavailable" };
+    const folder = this.folder, before = this.data, today = this.today;
+    const current = () => available() && folder === this.folder && session === this.filingSession &&
+      before === this.data && today === this.today;
+    try {
+      if (evidenceID) {
+        const doc = before.documents.find(d => d.id === evidenceID);
+        if (!doc?.filePath.startsWith("files/") || !safeEntryName(doc.filePath, platform().os)) return { kind: "conflict" };
+        const stat = await platform().stat(folder.abs(doc.filePath));
+        if (!stat.exists || stat.isDir || stat.error) return { kind: "conflict" };
+      }
+      const dates = await folder.modificationDates();
+      if (["companies", "changes", "documents", "obligations", "templates"].some(k => dates[k] !== this.lastLoaded[k]))
+        return { kind: "externalChange" };
+    } catch { return { kind: "unavailable" }; }
+    if (!current()) return { kind: "conflict" };
+    const patch = prepare();
+    if (!patch) return { kind: "conflict" };
+    const writes = Object.entries(patch);
+    const conflict = new Error("变更保存期间档案已改变");
+    let result: AddressWriteResult = { kind: "saved" };
+    try {
+      await folder.saveCollections(writes, () => {
+        if (!current()) throw conflict;
+        // 旧的全集合快照会把地址、变更及文件标记分开恢复。保留不相交的撤销步骤。
+        this.undoStack = this.undoStack.filter(entry => !entry.parts.some(part => part in patch));
+        this.redoStack = [];
+        this.data = { ...before, ...patch };
+      });
+    } catch (e) {
+      if (!(e instanceof CollectionSaveError)) return { kind: "saveFailed" };
+      if (e.rollbackFailures.length) {
+        this.recoveryRequired = this.loadFailed = true;
+        this.setError("地址变更未能完整回滚，已暂停写入。请先检查档案和备份。");
+        return { kind: "recoveryRequired" };
+      }
+      result = { kind: e.cause === conflict ? "conflict" : "saveFailed" };
+    }
+    // 写回原件也会改变修改时间，成功回滚后可重试原预览。
+    for (const [name] of writes) {
+      try { this.lastLoaded[name] = await folder.modificationDate(name); }
+      catch { delete this.lastLoaded[name]; }
+    }
+    if (result.kind === "saved") { this.afterChange(); this.onSaved?.(); }
+    return result;
+  });
+
   private editWithHistory(label: string, companyID: string, kind: ChangeKind, summary: string, fn: (d: Draft<Data>) => void, opts: EntryNature = {}) {
     const effectiveOn = opts.effectiveOn ?? (opts.effectiveUnknown ? (opts.asOf ?? this.today) : this.today);
     const change: ChangeRecord = { id: uuid(), companyID, kind, effectiveOn, recordedOn: this.today, summary,
@@ -1654,7 +1728,9 @@ export class Store {
   }
   /** beta.10：把已到生效日的未来变更写入公司。载入和跨日时调用。返回写入的条数。 */
   applyDuePendingChanges(): number {
-    const due = this.data.changes.filter((ch) => ch.pending && !ch.appliedOn && ch.effectiveOn <= this.today);
+    // 长时间未打开档案时可能跨过多个生效日。同一天保留录入顺序。
+    const due = this.data.changes.filter((ch) => ch.pending && !ch.appliedOn && ch.effectiveOn <= this.today)
+      .sort((a, b) => a.effectiveOn.localeCompare(b.effectiveOn));
     if (!due.length) return 0;
     this.commit((d) => {
       for (const ch of due) {
@@ -2268,7 +2344,8 @@ export class Store {
     switch (kind) {
       case "directorChange": return ["在职证明", "董事名册"];
       case "shareholderChange": return ["股东名册", "受益所有人登记"];
-      case "addressChange": case "nameChange": return ["存续证明", "在职证明", "商业登记"];
+      case "addressChange": return ["存续证明", "在职证明", "在任情况证明", "商业登记"];
+      case "nameChange": return ["存续证明", "在职证明", "商业登记"];
       default: return [];
     }
   }
@@ -2277,11 +2354,7 @@ export class Store {
     return this.ownedDocuments(ref("company", companyID)).filter((d) => { const t = this.docType(d.typeID); return !!t && cats.includes(t.category); });
   }
   eventRules(kind: ChangeKind, company: Company, effective: Day): [RuleTemplate, Day][] {
-    return this.data.library.rules
-      .filter((r) => r.enabled && r.jurisdictions.includes(company.jurisdiction) && (r.entityForms.length === 0 || r.entityForms.includes(company.entityForm)) && !company.disabledRuleIDs.includes(r.id))
-      .map((r) => { const s = company.ruleOverrides?.[r.id]?.schedule; return s ? { ...r, schedule: s } : r; })
-      .filter((r) => r.schedule.kind === "event" && r.schedule.event === kind)
-      .map((r) => [r, adjustDay(D.addDays(effective, r.schedule.days ?? 0), r.adjust)]);
+    return eventDeadlines(kind, company, effective, this.data.library.rules);
   }
   unsyncedChanges(companyID: string) {
     const d = this.data;
@@ -2490,7 +2563,7 @@ export class Store {
     const before = this.data;
     const next = this.data.documents.map((d, i) => (i === idx ? edited : d));
     await this.persistCollections({ documents: next });
-    return this.replace({ documents: next }, { label: "修改文件信息", before });
+    return this.replace({ documents: next }, { label: "修改文件信息", before: { ...this.data, documents: before.documents } });
   }
 
   reissueParty(d: Document) { return this.defaultRequestParty(d.owner); }

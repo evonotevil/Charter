@@ -66,15 +66,19 @@ export class FolderStore {
   }
 
   /** 一组相关集合的补偿式事务：先读出原文件，写入失败时逐个回滚。 */
-  async saveCollections(writes: [string, unknown][]) {
+  async saveCollections(writes: [string, unknown][], onWritten?: () => void) {
     const originals: [string, string | null][] = [];
     for (const [name] of writes) {
       const u = this.url(name);
-      originals.push([name, (await this.p.stat(u)).exists ? await this.p.readText(u) : null]);
+      const stat = await this.p.stat(u);
+      if (stat.error || stat.isDir) throw new Error(`无法读取原数据文件：${name}`);
+      originals.push([name, stat.exists ? await this.p.readText(u) : null]);
     }
     let attempted = 0;
     try {
       for (const [name, value] of writes) { attempted++; await this.p.writeText(this.url(name), toJSON(value)); }
+      // 在补偿范围内同步复核并提交内存状态。期间若发生冲突，调用方抛错即可回滚。
+      onWritten?.();
     } catch (e) {
       const failures: string[] = [];
       for (const [name, data] of originals.slice(0, attempted).reverse()) {

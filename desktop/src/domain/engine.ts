@@ -3,7 +3,7 @@
 import * as D from "./day";
 import type { Day } from "./day";
 import {
-  type Company, type ChangeRecord, type DateAdjust, type Document, type DocumentType, type Holding, type NodeRef,
+  type ChangeKind, type Company, type ChangeRecord, type DateAdjust, type Document, type DocumentType, type Holding, type NodeRef,
   type ObligationRecord, type ObligationStatus, type RuleTemplate, type RuleTrust, type RuleVerification, type SharedSettings,
   effectiveRule, generatesObligations, isActiveOn, obligationKey, ref, refKey, ruleApplies, sameRef,
 } from "./models";
@@ -74,6 +74,20 @@ export function dueDates(rule: RuleTemplate, company: Company, documents: Docume
   return raw.map((d) => adjustDay(d, rule.adjust)).filter((d) => d >= start && d <= end).sort();
 }
 
+/** 正式变更的预览和申报共用。按生效日判断是否已开始追踪，未来变更不受周期申报的时间范围限制。 */
+export function eventDeadlines(kind: ChangeKind, company: Company, effectiveOn: Day, rules: readonly RuleTemplate[]): [RuleTemplate, Day][] {
+  if (!generatesObligations(company.status) || effectiveOn < company.trackingSince) return [];
+  const deadlines: [RuleTemplate, Day][] = [];
+  for (const base of rules) {
+    if (!ruleApplies(base, company)) continue;
+    const rule = effectiveRule(base, company);
+    if (rule.schedule.kind !== "event" || rule.schedule.event !== kind) continue;
+    const due = adjustDay(D.addDays(effectiveOn, rule.schedule.days ?? 0), rule.adjust);
+    deadlines.push([rule, due]);
+  }
+  return deadlines;
+}
+
 export function computeObligations(args: {
   companies: Company[]; rules: RuleTemplate[]; documents: Document[]; records: ObligationRecord[];
   changes: ChangeRecord[]; today: Day; horizonDays?: number;
@@ -96,12 +110,8 @@ export function computeObligations(args: {
       }
     }
     for (const change of changes) {
-      if (change.companyID !== company.id || change.backfill || change.correction || change.effectiveUnknown || change.effectiveOn < company.trackingSince) continue;
-      for (const base of rules) {
-        if (!ruleApplies(base, company)) continue;
-        const rule = effectiveRule(base, company);
-        if (rule.schedule.kind !== "event" || rule.schedule.event !== change.kind) continue;
-        const d = adjustDay(D.addDays(change.effectiveOn, rule.schedule.days ?? 0), rule.adjust);
+      if (change.companyID !== company.id || change.backfill || change.correction || change.effectiveUnknown) continue;
+      for (const [rule, d] of eventDeadlines(change.kind, company, change.effectiveOn, rules)) {
         const key = obligationKey(rule.id, company.id, d) + "|" + change.id;
         const rec = byKey.get(key);
         out.push({ key, rule, company, originalDue: d, due: rec?.overrideDue ?? d, record: rec });

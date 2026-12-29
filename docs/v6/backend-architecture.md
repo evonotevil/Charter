@@ -21,6 +21,24 @@
 
 草稿的生命周期止于档案会话。切换、恢复、重载（包括后台同步触发的重载）或退出时清除。旧会话调用返回 `sessionMismatch`。目前未支持重启恢复、跨设备共享和独立进程间并发编辑。草稿保留范围与离开前提示仍需和 Claude 对齐。
 
+## 注册地址变更
+
+公司页和变更向导后续可共用 `store.previewAddressChange({ session, companyID, mode, address, effectiveOn, evidenceDocumentID })`。使用打开编辑器时保存的 `store.filingSession`。现有页面尚未绑定这个入口。
+
+| 操作 | 保存效果 |
+|---|---|
+| `fill` 首次补填 | 仅限原地址为空。保留一条带 `correction: true` 的记录，不生成申报、不标记文件 |
+| `correction` 更正 | 修正现有地址，和补填采用相同的历史记录规则 |
+| `formal` 正式变更 | 需要有效的生效日。预览和实际申报共用 `eventDeadlines`，考虑公司状态、追踪起点、适用规则、公司覆盖和周末调整。若在未来生效，按现有规则先记录历史、生成申报并标记文件，生效日再替换地址 |
+
+预览只读。返回 `ready` 后，使用 `preview` 中的当前地址、生效前地址、预约变更、申报键与日期、依据和受影响文件。文件只取本公司直接持有的当前版本，`needsUpdate` 为真表示原先已经标记。无效输入、档案切换和暂不可用分别返回 `invalid`、`sessionMismatch` 和 `unavailable`。
+
+提交前若用户调整了输入，应重新预览。用户确认后调用这次结果的 `await result.confirm()`。提交会重新检查来源和同一组业务结果，只有 `saved` 才表示已保存。返回 `conflict` 时重新核对，`externalChange` 表示磁盘上的相关集合已变化，先处理同步差异。保存中断且回滚成功时返回 `saveFailed`，可重试。若返回 `recoveryRequired`，暂停写入，先检查档案和备份，再显式重新载入。
+
+保存结果的 `await saved.undo()` 只撤回该条记录、地址和本次新增的文件标记。若已有对应申报记录、地址被再次改动或相关文件有后续编辑，撤销会停止。地址提交和撤销成功后，旧版撤销栈中涉及相同数据集合的快照会失效，避免旧快照覆盖新资料。保留无关集合的撤销步骤。
+
+以上保护适用于单个 Store 的串行保存。外部变化按文件修改时间识别，关联依据核查归属、版本和文件元数据。未对原件逐字节验证，也不保证跨设备同时写入或进程意外退出时的原子性。
+
 ## 第一批联调
 
 主流程为「总览 → 乙公司申报 → 编辑邮件 → 核对公司 → 返回 → 记录联系」。从两家同法域公司、两项同名申报开始，用虚构数据暴露选错对象和丢失草稿的风险。同步核对地址变更与文件包两个敏感入口。
@@ -79,6 +97,7 @@
 
 ```sh
 npm test -- src/test/v6-baseline.test.ts src/test/archivePreflight.test.ts src/test/filing{Target,FollowUp,Contacts,Text,Drafts}.test.ts --maxWorkers=2 --minWorkers=1
+npm test -- src/test/addressChange.test.ts src/test/eventDeadlines.test.ts --maxWorkers=2 --minWorkers=1
 ./node_modules/.bin/tsc --noEmit
 npm test -- --maxWorkers=2 --minWorkers=1
 ```
