@@ -445,6 +445,7 @@ export interface Reminder { id: string; at: number; title: string; body: string 
 
 /** 所有即将到来的提醒（主设备在应用运行时按时发出）。 */
 export function upcomingReminders(s: Store, now = Date.now()): Reminder[] {
+  if (s.isLoading || s.loadFailed) return [];
   const at = (day: D.Day) => new Date(reminderLocalDateTime(day, s.data.settings)).getTime();
   const out: Reminder[] = [];
   if (s.complianceOn) for (const o of s.openObligations) {
@@ -461,12 +462,11 @@ export function upcomingReminders(s: Store, now = Date.now()): Reminder[] {
       }
       out.push({ id: `charter.${o.key}|${d}`, at: fire, title: (left === 0 ? `今天截止：${o.rule.name}` : `${left} 天后截止：${o.rule.name}`) + draft, body });
     }
-    const st = obligationStatus(o);
-    const since = s.lastContact(o);
-    if ((st === "handedOff" || st === "waiting") && since) {
-      const days = s.party(o.record?.partyID)?.followUpDays ?? 14;
-      const fire = at(D.addDays(since, days));
-      if (fire > now) out.push({ id: `charter.follow|${o.key}`, at: fire, title: `需要催办：${o.rule.name}`, body: `${o.company.name}，交办 ${days} 天未回复。` });
+    const follow = s.filingFollowUp(o);
+    if (follow) {
+      const fire = at(follow.due);
+      // 同一事项再次确认联系后，新一轮提醒不应被上一轮的通知去重记录吞掉。
+      if (fire > now) out.push({ id: `charter.follow|${o.key}|${follow.since}`, at: fire, title: `需要催办：${o.rule.name}`, body: `${o.company.name}，距上次联系已过 ${follow.days} 天。` });
     }
   }
   for (const doc of s.data.documents) {
@@ -486,16 +486,24 @@ export function upcomingReminders(s: Store, now = Date.now()): Reminder[] {
 export function startReminderLoop(s: Store): () => void {
   const p = platform();
   const tick = async () => {
-    if (!s.isPrimaryDevice || s.isLoading || !remindersEnabled()) return;
+    if (!s.isPrimaryDevice || s.isLoading || s.loadFailed || !remindersEnabled()) return;
     const sent = new Set<string>(JSON.parse(p.prefGet("sentReminders") ?? "[]"));
     const now = Date.now();
     const calendarOwns = systemCalendarOwnsReminders();
-    const due = upcomingReminders(s, Date.now() - 36 * 3600 * 1000).filter((r) =>
+    const reminders = upcomingReminders(s, now - 36 * 3600 * 1000);
+    // 5.x 仅按事项去重。保留最近 36 小时内已发的提醒，后续联系可独立提醒。
+    let updated = false;
+    for (const r of reminders) {
+      if (!r.id.startsWith("charter.follow|") || !sent.delete(r.id.slice(0, r.id.lastIndexOf("|")))) continue;
+      if (r.at <= now) sent.add(r.id);
+      updated = true;
+    }
+    const due = reminders.filter((r) =>
       r.at <= now && r.at > now - 36 * 3600 * 1000 && !sent.has(r.id) && (!calendarOwns || r.id.startsWith("charter.follow|")));
     // 5.6.0（Figma 规范 24 通知）：同一时刻超过 3 条就合成一条，避免刷屏
     if (due.length > 3) { await p.notify(`有 ${due.length} 项提醒`, due.slice(0, 2).map((r) => r.title).join("；") + " 等，打开 Charter 查看"); due.forEach((r) => sent.add(r.id)); }
     else for (const r of due) { await p.notify(r.title, r.body); sent.add(r.id); }
-    if (due.length) p.prefSet("sentReminders", JSON.stringify([...sent].slice(-500)));
+    if (updated || due.length) p.prefSet("sentReminders", JSON.stringify([...sent].slice(-500)));
   };
   void tick();
   const timer = setInterval(() => void tick(), 60 * 1000);

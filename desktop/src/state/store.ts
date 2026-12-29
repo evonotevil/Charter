@@ -10,7 +10,7 @@ import {
   type Document, type DocumentRequest, type InboxItem, type TrashEntry, type SendRecord, type DocumentType, type GroupRow, type HandoffAction, type Holding, type ItemMark,
   type Jurisdiction, type NodeRef, type ObligationRecord, type Party, type Person, type RuleTemplate, type RuleTrust,
   type RuleVerification, type Schedule, type Evidence, type Provenance, type SharedSettings, type TemplateLibrary,
-  archiveCounts, type Custody, type EvidenceLink, custodyFromMark, custodyLabel, changeKindLabel, companyStatusLabel, emptyArchive, hasFile, inView, isActiveOn, isHandedOff, isNotApplicable, itemMarkLabel,
+  archiveCounts, type Custody, type EvidenceLink, custodyFromMark, custodyLabel, changeKindLabel, companyStatusLabel, emptyArchive, hasFile, inView, isActiveOn, isNotApplicable, itemMarkLabel,
   latinPad, newPerson, normalizedStatus, pendingTypeIDs, ref, refKey, sameRef, typeAppliesTo, uuid, latinPadStart, brandPalette } from "../domain/models";
 import {
   type Chain, type Freshness, type Obligation, type OwnershipBreakdown, adjustDay, breakdown, chainPaths, computeObligations,
@@ -26,6 +26,8 @@ import {
 } from "../domain/normalize";
 import { platform, type CalendarSyncResult, type CloudKind } from "../platform/platform";
 import { sha256File } from "../services/hash";
+import { filingFollowUp, lastConfirmedContact } from "../domain/filingFollowUp";
+import { resolveFilingTarget, type FilingTargetRequest, type FilingTargetResult } from "../domain/filingTarget";
 import { roleByID } from "../domain/roles";
 
 // MARK: - 数据
@@ -288,6 +290,7 @@ export class Store {
   }
 
   async load() {
+    this.resetFilingSession();
     const gen = ++this.loadGeneration;
     this.isLoading = true;
     this.loadFailed = true;
@@ -817,6 +820,22 @@ export class Store {
 
   // MARK: 事项
 
+  // 临时会话标识不写入档案。相同路径恢复或重载后，旧操作也要重新核对。
+  private _filingSession = uuid();
+  get filingSession(): string { return this._filingSession; }
+  resetFilingSession() { this._filingSession = uuid(); }
+
+  resolveFilingTarget(request: FilingTargetRequest): FilingTargetResult {
+    const store = this;
+    return resolveFilingTarget({
+      session: this.filingSession, unavailable: this.isLoading || this.loadFailed, today: this.today,
+      get allObligations() { return store.allObligations; },
+      get openObligations() { return store.openObligations; },
+      records: this.data.records,
+      companyIDsForFilter: group => this.companyIDsForFilter(group), responsibleParty: this.responsibleParty,
+    }, request);
+  }
+
   private upsertRecord(d: Draft<Data>, o: Obligation, change: (r: ObligationRecord) => void) {
     let r = d.records.find((x) => x.key === o.key) as ObligationRecord | undefined;
     if (!r) {
@@ -831,25 +850,50 @@ export class Store {
     r.log = [...(r.log ?? []), { action, at: D.nowStamp(), partyID: partyID ?? r.partyID, channel }];
   }
 
-  private restoreRecord(o: Obligation, rec?: ObligationRecord) {
-    this.commit((d) => {
-      d.records = d.records.filter((r) => r.key !== o.key);
-      if (rec) d.records.push(rec);
+  /** 提示条的撤销只涉及本批事项。以提交时的实际记录为准，避免旧页面快照覆盖后续编辑。 */
+  private editFilingRecords(os: readonly Obligation[], change: (r: ObligationRecord) => void) {
+    const session = this.filingSession;
+    const targets = new Map(os.map(o => [o.key, o]));
+    const snapshot = () => new Map(this.data.records.filter(r => targets.has(r.key)).map(r => [r.key, r]));
+    const before = snapshot();
+    this.commit(d => {
+      for (const o of targets.values()) this.upsertRecord(d, o, change);
     });
+    // Immer 保留未修改的对象引用。只要一条记录被替换或移除，就整批停止撤销。
+    const after = snapshot();
+    return () => {
+      if (session !== this.filingSession || this.isLoading || this.loadFailed || this.isImporting) {
+        this.showToast("档案已切换或暂不可用，无法撤销这次操作。", undefined, "撤销", "failure");
+        return;
+      }
+      const current = snapshot();
+      if ([...after].some(([key, record]) => current.get(key) !== record)) {
+        this.showToast("相关申报已有新改动，无法撤销这次操作。", undefined, "撤销", "failure");
+        return;
+      }
+      this.commit(d => {
+        for (let i = d.records.length - 1; i >= 0; i--) {
+          const key = d.records[i].key;
+          if (!after.has(key)) continue;
+          const previous = before.get(key);
+          if (previous) d.records[i] = previous;
+          else d.records.splice(i, 1);
+        }
+      });
+    };
   }
 
   complete(o: Obligation, receipt?: Document, opts: { toast?: boolean } = {}): CompletionResult {
-    const before = o.record;
-    this.commit((d) => this.upsertRecord(d, o, (r) => {
+    const undo = this.editFilingRecords([o], r => {
       r.status = "done"; r.completedOn = this.today;
       if (receipt) r.receiptDocumentID = receipt.id;
       this.log(r, "completed");
-    }));
+    });
     const next = this.openObligations.find((x) => x.rule.id === o.rule.id && x.company.id === o.company.id);
     const tail = next ? `下一次截止日 ${D.display(next.due, this.today)} 已排好。` : "";
     const result: CompletionResult = {
       text: (receipt ? "已完成，回执已存档。" : "已完成。") + tail,
-      undo: () => this.restoreRecord(o, before),
+      undo,
     };
     if (opts.toast !== false) this.showToast(result.text, result.undo);
     return result;
@@ -861,51 +905,52 @@ export class Store {
   }
 
   draft(os: Obligation[], party: Party, channel: string) {
-    const befores = os.map((o) => [o, o.record] as const);
-    this.commit((d) => {
-      for (const o of os) this.upsertRecord(d, o, (r) => {
-        r.status = "drafted"; r.partyID = party.id; r.draftedOn = this.today;
-        this.log(r, channel === "邮件" ? "drafted" : "copied", party.id, channel);
-      });
+    const undo = this.editFilingRecords(os, r => {
+      r.status = "drafted"; r.partyID = party.id; r.draftedOn = this.today;
+      this.log(r, channel === "邮件" ? "drafted" : "copied", party.id, channel);
     });
     const what = "交办文字已复制";
-    this.showToast(`${what}，粘贴发给${latinPad(party.name)}后点“确认已发送”${os.length > 1 ? ` ${os.length} 件` : ""}。`, () => { for (const [o, r] of befores) this.restoreRecord(o, r); });
+    this.showToast(`${what}，粘贴发给${latinPad(party.name)}后点“确认已发送”${os.length > 1 ? ` ${os.length} 件` : ""}。`, undo);
   }
 
   confirmSent(os: Obligation[], party?: Party, channel?: string) {
-    const befores = os.map((o) => [o, o.record] as const);
-    this.commit((d) => {
-      for (const o of os) this.upsertRecord(d, o, (r) => {
-        if (party) r.partyID = party.id;
-        r.status = "handedOff"; r.handedOffOn = this.today;
-        this.log(r, "sent", undefined, channel);
-      });
+    const undo = this.editFilingRecords(os, r => {
+      if (party) r.partyID = party.id;
+      r.status = "handedOff"; r.handedOffOn = this.today;
+      this.log(r, "sent", undefined, channel);
     });
-    const p = party ?? this.party(os[0]?.record?.partyID);
+    const p = party ?? (os[0] && this.responsibleParty(os[0]));
     const who = p ? `交给${latinPad(p.name)}` : "交办";
-    this.showToast(os.length > 1 ? `已确认${who} ${os.length} 件，开始等回件。` : `已确认${who}，开始等回件。`,
-      () => { for (const [o, r] of befores) this.restoreRecord(o, r); });
+    this.showToast(os.length > 1 ? `已确认${who} ${os.length} 件，开始等回件。` : `已确认${who}，开始等回件。`, undo);
   }
 
   nudge(o: Obligation, channel: string) {
-    this.commit((d) => this.upsertRecord(d, o, (r) => this.log(r, "nudged", undefined, channel)));
+    this.commit((d) => this.upsertRecord(d, o, (r) => this.log(r, "copied", undefined, channel)));
     this.showToast("催办文字已复制，粘贴发给中介即可。");
   }
 
   revertToPending(o: Obligation) {
-    const before = o.record;
-    this.commit((d) => this.upsertRecord(d, o, (r) => {
+    const undo = this.editFilingRecords([o], r => {
       r.status = "pending"; r.completedOn = undefined; r.handedOffOn = undefined; r.draftedOn = undefined;
       this.log(r, "reverted");
-    }));
-    this.showToast("已退回待交办。", () => this.restoreRecord(o, before));
+    });
+    this.showToast("已退回待交办。", undo);
   }
 
-  lastContact(o: Obligation): Day | undefined {
-    const nudges = (o.record?.log ?? []).filter((e) => e.action === "nudged");
-    const nudged = nudges.length ? D.dayOfStamp(nudges[nudges.length - 1].at) : undefined;
-    const xs = [o.record?.handedOffOn, nudged].filter((x): x is Day => !!x).sort();
-    return xs[xs.length - 1];
+  lastContact(o: Obligation) { return lastConfirmedContact(o.record); }
+
+  filingFollowUp(o: Obligation) { return filingFollowUp(o, this.responsibleParty(o), this.today); }
+
+  /** 工作台和跟进清单复用同一批事项，不用再次计算日期或经办方。 */
+  dueFollowUps(group: string | null = null) {
+    if (this.isLoading || this.loadFailed) return [];
+    const scope = this.companyIDsForFilter(group);
+    if (group && !scope) return [];
+    return this.openObligations.flatMap(obligation => {
+      if (scope && !scope.has(obligation.company.id)) return [];
+      const follow = this.filingFollowUp(obligation);
+      return follow?.needsFollowUp ? [{ obligation, ...follow }] : [];
+    }).sort((a, b) => a.due.localeCompare(b.due));
   }
 
   receipt = (o: Obligation) => (o.record?.receiptDocumentID ? this.data.documents.find((d) => d.id === o.record!.receiptDocumentID) : undefined);
@@ -923,12 +968,7 @@ export class Store {
   reschedule(o: Obligation, day?: Day) { this.commit((d) => this.upsertRecord(d, o, (r) => { r.overrideDue = day; })); }
   setObligationNote(o: Obligation, note: string) { this.commit((d) => this.upsertRecord(d, o, (r) => { r.note = note; })); }
 
-  waitingTooLong(o: Obligation) {
-    if (!isHandedOff(obligationStatus(o))) return false;
-    const since = this.lastContact(o);
-    if (!since) return false;
-    return D.daysBetween(since, this.today) >= (this.party(o.record?.partyID)?.followUpDays ?? 14);
-  }
+  waitingTooLong(o: Obligation) { return this.filingFollowUp(o)?.needsFollowUp ?? false; }
 
   // MARK: 公司、人、关系
 
@@ -1875,9 +1915,11 @@ export class Store {
   // MARK: Charter 4 到期：确认或修改日期
 
   confirmDue(o: Obligation, day?: Day) {
-    const before = o.record;
-    this.commit((d) => this.upsertRecord(d, o, (r) => { if (day && day !== o.originalDue) r.overrideDue = day; else if (day === o.originalDue) r.overrideDue = undefined; r.dateConfirmed = true; }));
-    this.showToast(day && day !== o.due ? `已改为 ${D.long(day)}，并标为已确认。` : "日期已确认。", () => this.restoreRecord(o, before));
+    const undo = this.editFilingRecords([o], r => {
+      if (day) r.overrideDue = day === o.originalDue ? undefined : day;
+      r.dateConfirmed = true;
+    });
+    this.showToast(day && day !== o.due ? `已改为 ${D.long(day)}，并标为已确认。` : "日期已确认。", undo);
   }
 
   createPerson(name: string): Person {
@@ -2552,6 +2594,7 @@ export class Store {
     const empty = { companies: [], people: [], holdings: [], appointments: [], parties: [], documents: [], records: [], changes: [], groups: [], requests: [], inbox: [], trash: [], sends: [] };
     try { await this.persistCollections(empty); }
     catch (e) { this.setError(`清空失败，数据没有改动：${(e instanceof Error ? e.message : String(e))}。请确认数据文件夹可写入后重试。`); return; }
+    this.resetFilingSession();
     this.data = { ...this.data, ...empty };
     this.afterChange();
     const p = platform();

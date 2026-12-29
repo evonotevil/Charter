@@ -1,6 +1,15 @@
 # Charter 6.0 后端架构草案
 
-基于 5.6.1 的 `main@893ea23a3865270aaa8aad84d38954935c14a447`。适用于 Claude 首轮原型和 Codex 业务层准备。本文记录拟议设计，本轮新增的是兼容测试，运行时代码和档案格式均未改动。接口名、字段和交互细节等第一轮设计反馈后共同确定。
+基于 5.6.1 的 `main@893ea23a3865270aaa8aad84d38954935c14a447`。业务层已有第一批实现，保留现有档案格式。以下调用供原型联调参考，前端交互和公共接口待 Claude 首轮反馈后共同确定。
+
+## 已实现的业务逻辑
+
+- **按事项打开**　从当前档案取目标时同时保存 `store.filingSession` 和完整事项键。打开时调用 `store.resolveFilingTarget({ session, key, filters })`，沿用申报日历的品牌、公司、中介和日期范围。仅 `open` 可作为当期待办打开。用返回的 `filters` 临时展示目标，`adjusted` 列出调整项，返回时可恢复 `originalFilters`。其他结果为 `completed`、`notCurrent`、`notFound`、`sessionMismatch`、`unavailable`。切换或重新加载档案后，旧目标失效。会话标识只驻留内存，不能用于重启恢复。
+- **催办与通知**　`store.filingFollowUp(o)` 返回上次确认联系日、间隔天数、应跟进日和是否到期。无有效联系记录时无结果。`store.dueFollowUps(group)` 按应跟进日排序。列表和运行中的系统通知共用这套日期。复制催办文字只记为 `copied`，旧 `nudged` 不会顺延催办。明确确认联系后再调用 `confirmSent`。未改动旧页面的剪贴板操作或增加确认按钮。
+- **撤销保护**　完成、交办、退回和确认日期的提示条撤销会检查会话和本批每条记录。任一相关记录已被修改时停止整批撤销。其他事项的编辑保留。此保护仅适用于这些操作返回的撤销回调。
+- **档案预检**　`await preflightArchive(root, { destination })` 查询旧数据目录的版本、主要集合、引用、相对路径、文件元数据、同步状态和目标盘空间。只读调用独立于 `Store.load()`。结果分为 `checked`、`incomplete` 和 `blocked`，缺少目标盘时无法完成空间检查。容量仅按一份副本估算，路径只检查字符串，未解析符号链接、读取原件正文或验证跨设备一致性。预检通过后仍须执行后文的迁移校验。
+
+本轮不接入路由或页面，不执行迁移。待对齐的重点是邮件草稿保留范围、批量联络分组、复制失败和确认联系的交互，以及返回原页面时需要恢复的视角。
 
 ## 第一批联调
 
@@ -59,11 +68,11 @@
 在 `desktop/` 运行下列检查，顺序执行以减少 PDF 测试的资源竞争。
 
 ```sh
-npm test -- src/test/v6-baseline.test.ts
+npm test -- src/test/v6-baseline.test.ts src/test/archivePreflight.test.ts src/test/filingTarget.test.ts src/test/filingFollowUp.test.ts --maxWorkers=2 --minWorkers=1
 ./node_modules/.bin/tsc --noEmit
 npm test -- --maxWorkers=2 --minWorkers=1
 ```
 
-`src/test/fixtures/charter-5.6.1-v1.json` 是手工构造的精简虚构格式 1 备份内容。测试以 JSZip 在内存中组装，独立于当前导出器，验证旧回执、发送记录、自定义模板、改期、跟进、撤销及同日多次变更。它锁定当前可观察行为，尚不能证明未来迁移、系统日历或真实同步盘已通过验证。
+`src/test/fixtures/charter-5.6.1-v1.json` 是手工构造的精简虚构格式 1 备份内容。测试以 JSZip 在内存中组装，独立于当前导出器，验证旧回执、发送记录、自定义模板、改期、跟进、撤销及同日多次变更。另用内置模板和完整示例档案检查预检结果和只读约束。尚未验证真实档案迁移、系统通知投递和跨设备同步。
 
 Claude 首轮回传请包含基线 SHA、未同步改动、Figma Frame、每个动作的输入输出与异常，以及草稿保留和返回行为。优先确认窄窗打开目标、一次邮件涉及多公司时的分组、离开后恢复范围、模板保存粒度。Codex 收到后给出可编译的类型和可运行的假数据，按同一份契约验收。交接时分别列明本地分支与 SHA、远程分支与 SHA、推送状态、测试结果和未覆盖平台。

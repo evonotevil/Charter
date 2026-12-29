@@ -139,6 +139,7 @@ export async function installSampleData(s: Store, opts: { quiet?: boolean; requi
   ];
   const groups = legacyGroups(companies, holdings, today, uuid);
   await s.persistCollections({ parties, people, companies, holdings, appointments, changes, records: [], documents: [], requests: [], groups });
+  s.resetFilingSession();
   s.replace({ parties, people, companies, holdings, appointments, changes, records: [], documents: [], requests: [], groups });
 
   // 示例文件
