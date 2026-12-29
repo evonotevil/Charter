@@ -1,0 +1,53 @@
+{
+  "charter-backup.json": {
+    "app": "Charter", "format": 1, "exportedAt": "2026-02-01T08:00:00Z",
+    "companies": 1, "groups": 0, "people": 0, "documents": 1, "files": 1
+  },
+  "data/companies.json": [{
+    "id": "c1", "name": "示例一号有限公司", "jurisdiction": "HK", "entityForm": "私人股份有限公司",
+    "incorporationDate": "2020-01-01", "trackingSince": "2025-01-01", "status": "active",
+    "defaultPartyID": "default", "rulePartyIDs": { "hk.annual-return": "annual" }
+  }],
+  "data/parties.json": [
+    { "id": "default", "name": "默认秘书处", "followUpDays": 14 },
+    { "id": "annual", "name": "年报组", "followUpDays": 7 },
+    { "id": "special", "name": "本期专员", "followUpDays": 3 }
+  ],
+  "data/obligations.json": [
+    {
+      "key": "hk.annual-return|c1|2025-02-12", "ruleID": "hk.annual-return", "companyID": "c1",
+      "dueDate": "2025-02-12", "status": "done", "completedOn": "2025-02-09", "receiptDocumentID": "receipt"
+    },
+    {
+      "key": "hk.annual-return|c1|2026-02-12", "ruleID": "hk.annual-return", "companyID": "c1",
+      "dueDate": "2026-02-12", "overrideDue": "2026-02-10", "status": "handedOff",
+      "partyID": "special", "handedOffOn": "2026-01-29", "note": "等待回执",
+      "log": [{ "action": "sent", "at": "2026-01-29T09:00:00Z", "partyID": "special", "channel": "邮件" }]
+    }
+  ],
+  "data/changes.json": [
+    { "id": "a", "kind": "addressChange", "companyID": "c1", "effectiveOn": "2026-01-25", "recordedOn": "2026-01-25", "summary": "地址变更一" },
+    { "id": "b", "kind": "addressChange", "companyID": "c1", "effectiveOn": "2026-01-25", "recordedOn": "2026-01-26", "summary": "地址变更二" },
+    { "id": "fix", "kind": "addressChange", "companyID": "c1", "effectiveOn": "2026-01-25", "recordedOn": "2026-01-27", "summary": "修正错字", "correction": true }
+  ],
+  "data/documents.json": [{
+    "id": "receipt", "typeID": "common.receipt", "owner": { "kind": "company", "id": "c1" },
+    "addedOn": "2025-02-09", "filePath": "files/示例/receipt.txt", "originalFileName": "receipt.txt"
+  }],
+  "data/sends.json": [{
+    "id": "package1", "companyID": "c1", "at": "2026-01-25T09:00:00Z", "day": "2026-01-25",
+    "packetID": "local-template", "packetName": "示例开户", "recipient": "示例银行", "files": 1,
+    "watermarked": 0, "watermarkText": "", "stripMeta": true, "flattened": false, "missing": 0,
+    "path": "/old/packets/example.zip"
+  }],
+  "templates.json": {
+    "version": 4,
+    "jurisdictions": [{ "code": "HK", "name": "香港", "entityForms": ["私人股份有限公司"], "timeZone": "Asia/Hong_Kong" }],
+    "documentTypes": [{ "id": "common.receipt", "name": "回执", "owner": "company", "category": "回执", "validity": "permanent" }],
+    "rules": [
+      { "id": "hk.annual-return", "name": "周年申报表", "jurisdictions": ["HK"], "schedule": { "kind": "afterAnniversary", "days": 42 } },
+      { "id": "hk.address-change", "name": "注册地址变更通知", "jurisdictions": ["HK"], "schedule": { "kind": "event", "event": "addressChange", "days": 15 } }
+    ],
+    "packets": [{ "id": "local-template", "name": "示例开户", "categories": ["回执"], "includeDirectorsPassports": false }]
+  }
+}
