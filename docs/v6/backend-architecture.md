@@ -5,11 +5,21 @@
 ## 已实现的业务逻辑
 
 - **按事项打开**　从当前档案取目标时同时保存 `store.filingSession` 和完整事项键。打开时调用 `store.resolveFilingTarget({ session, key, filters })`，沿用申报日历的品牌、公司、中介和日期范围。仅 `open` 可作为当期待办打开。用返回的 `filters` 临时展示目标，`adjusted` 列出调整项，返回时可恢复 `originalFilters`。其他结果为 `completed`、`notCurrent`、`notFound`、`sessionMismatch`、`unavailable`。切换或重新加载档案后，旧目标失效。会话标识只驻留内存，不能用于重启恢复。
-- **催办与通知**　`store.filingFollowUp(o)` 返回上次确认联系日、间隔天数、应跟进日和是否到期。无有效联系记录时无结果。`store.dueFollowUps(group)` 按应跟进日排序。列表和运行中的系统通知共用这套日期。复制催办文字只记为 `copied`，旧 `nudged` 不会顺延催办。明确确认联系后再调用 `confirmSent`。未改动旧页面的剪贴板操作或增加确认按钮。
+- **催办与通知**　`store.filingFollowUp(o)` 返回上次确认联系日、间隔天数、应跟进日和是否到期。无有效联系记录时无结果。`store.dueFollowUps(group)` 按应跟进日排序。列表和运行中的系统通知共用这套日期。旧入口的 `copied` 和历史 `nudged` 均不会顺延催办。
 - **撤销保护**　完成、交办、退回和确认日期的提示条撤销会检查会话和本批每条记录。任一相关记录已被修改时停止整批撤销。其他事项的编辑保留。此保护仅适用于这些操作返回的撤销回调。
 - **档案预检**　`await preflightArchive(root, { destination })` 查询旧数据目录的版本、主要集合、引用、相对路径、文件元数据、同步状态和目标盘空间。只读调用独立于 `Store.load()`。结果分为 `checked`、`incomplete` 和 `blocked`，缺少目标盘时无法完成空间检查。容量仅按一份副本估算，路径只检查字符串，未解析符号链接、读取原件正文或验证跨设备一致性。预检通过后仍须执行后文的迁移校验。
 
-本轮不接入路由或页面，不执行迁移。待对齐的重点是邮件草稿保留范围、批量联络分组、复制失败和确认联系的交互，以及返回原页面时需要恢复的视角。
+## 申报联络的业务接口
+
+尚未接入页面，不执行迁移。新接口使用 `store.filingDrafts`。旧页面的 `store.draft`、`store.confirmSent` 仍供旧交互使用，不能用来自动保存编辑内容。
+
+1. **分组**　`groupFilingContacts(store, keys)` 按当前经办方 ID 和联络目的拆分明确选中的申报。未分配和已不在当期的键列入 `excluded`。同名中介仍分开。暂用中介的主联系人，是否支持另选对接人待确认。
+2. **起草和恢复**　从选择事项时保留的 `session` 和完整键创建请求。调用 `store.filingDrafts.open({ session, keys, purpose, channel })`，一次只接收一组。目的为 `handoff` 或 `followUp`，渠道为 `email` 或 `message`。同一组重新排序不新建草稿。`list(session)` 返回当前草稿的请求索引。
+3. **编辑和复核**　`save(draft, text)` 只在内存保存正文。后续操作请使用返回的最新版 `draft`。遇到 `needsReview` 时保留手写正文，展示 `changes` 和最新依据 `current`。用户核对后传 `save(draft, text, current)`。再次变化会继续要求核对。`blocked` 禁止复制和确认，允许取回已有正文。`conflict` 表示该版本已被修改或丢弃，旧编辑器应保留自己的输入。用户明确丢弃时调用 `discard(draft)`。
+4. **复制**　`await store.filingDrafts.copy(draft)` 只复制已保存并通过复核的内容，不发信、不改交办状态。区分空正文、复制失败和复制期间版本变化的 `copiedPrevious`。最后一种情况下系统剪贴板已有之前的文字。
+5. **记录联系**　用户明确确认后调用 `await store.confirmFilingContact(draft)`。校验整组后登记联系，保留申报未完成状态。返回 `recorded` 后可用 `undo()` 撤销本批。`saveFailed` 表示修改只保留在内存，可用 `store.retrySave()` 重试写盘。不要再次提交联系。日志不含草稿正文。
+
+草稿的生命周期止于档案会话。切换、恢复、重载（包括后台同步触发的重载）或退出时清除。旧会话调用返回 `sessionMismatch`。目前未支持重启恢复、跨设备共享和独立进程间并发编辑。草稿保留范围与离开前提示仍需和 Claude 对齐。
 
 ## 第一批联调
 
@@ -68,7 +78,7 @@
 在 `desktop/` 运行下列检查，顺序执行以减少 PDF 测试的资源竞争。
 
 ```sh
-npm test -- src/test/v6-baseline.test.ts src/test/archivePreflight.test.ts src/test/filingTarget.test.ts src/test/filingFollowUp.test.ts --maxWorkers=2 --minWorkers=1
+npm test -- src/test/v6-baseline.test.ts src/test/archivePreflight.test.ts src/test/filing{Target,FollowUp,Contacts,Text,Drafts}.test.ts --maxWorkers=2 --minWorkers=1
 ./node_modules/.bin/tsc --noEmit
 npm test -- --maxWorkers=2 --minWorkers=1
 ```

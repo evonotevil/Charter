@@ -27,6 +27,7 @@ import {
 import { platform, type CalendarSyncResult, type CloudKind } from "../platform/platform";
 import { sha256File } from "../services/hash";
 import { filingFollowUp, lastConfirmedContact } from "../domain/filingFollowUp";
+import { FilingDrafts, type FilingDraftHandle } from "./filingDrafts";
 import { resolveFilingTarget, type FilingTargetRequest, type FilingTargetResult } from "../domain/filingTarget";
 import { roleByID } from "../domain/roles";
 
@@ -823,7 +824,11 @@ export class Store {
   // 临时会话标识不写入档案。相同路径恢复或重载后，旧操作也要重新核对。
   private _filingSession = uuid();
   get filingSession(): string { return this._filingSession; }
-  resetFilingSession() { this._filingSession = uuid(); }
+  readonly filingDrafts = new FilingDrafts(() => this);
+  resetFilingSession() {
+    this._filingSession = uuid();
+    this.filingDrafts.dropPreviousSessions();
+  }
 
   resolveFilingTarget(request: FilingTargetRequest): FilingTargetResult {
     const store = this;
@@ -913,12 +918,32 @@ export class Store {
     this.showToast(`${what}，粘贴发给${latinPad(party.name)}后点“确认已发送”${os.length > 1 ? ` ${os.length} 件` : ""}。`, undo);
   }
 
-  confirmSent(os: Obligation[], party?: Party, channel?: string) {
-    const undo = this.editFilingRecords(os, r => {
-      if (party) r.partyID = party.id;
+  private recordFilingContact(os: Obligation[], partyID?: string, channel?: string) {
+    return this.editFilingRecords(os, r => {
+      if (partyID) r.partyID = partyID;
       r.status = "handedOff"; r.handedOffOn = this.today;
       this.log(r, "sent", undefined, channel);
     });
+  }
+
+  /** 仅由用户明确确认联系后调用。校验和本批写入之间不让出执行权，防止重复提交。 */
+  async confirmFilingContact(handle: FilingDraftHandle) {
+    if (this.isImporting) return { kind: "unavailable" as const };
+    const state = this.filingDrafts.validate(handle);
+    if (state.kind !== "ready") return state;
+    const { draft } = state;
+    const keys = new Set(draft.keys);
+    const items = this.openObligations.filter(o => keys.has(o.key));
+    const undo = this.recordFilingContact(items, draft.source.recipient.partyID, draft.channel === "email" ? "邮件" : "消息");
+    await this.flushWrites();
+    if (draft.session !== this.filingSession) return { kind: "sessionMismatch" as const };
+    // 保留内存改动供 retrySave 重试，避免再次追加联系日志。
+    if (this.loadFailed || this.unsaved.has("records")) return { kind: "saveFailed" as const, undo };
+    return { kind: "recorded" as const, undo };
+  }
+
+  confirmSent(os: Obligation[], party?: Party, channel?: string) {
+    const undo = this.recordFilingContact(os, party?.id, channel);
     const p = party ?? (os[0] && this.responsibleParty(os[0]));
     const who = p ? `交给${latinPad(p.name)}` : "交办";
     this.showToast(os.length > 1 ? `已确认${who} ${os.length} 件，开始等回件。` : `已确认${who}，开始等回件。`, undo);

@@ -1,23 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { lastConfirmedContact } from "../domain/filingFollowUp";
 import type { ObligationRecord } from "../domain/models";
-import { MemoryPlatform } from "../platform/memory";
-import { setPlatform } from "../platform/platform";
 import { startReminderLoop, upcomingReminders } from "../services/packets";
-import { Store } from "../state/store";
-import files from "./fixtures/charter-5.6.1-v1.json";
+import { filingFixture } from "./filingFixture";
 
 const key = "hk.annual-return|c1|2026-02-12";
 const filters = { group: "", company: "other", party: "annual", range: 90 as const };
 async function setup() {
-  const p = new MemoryPlatform(JSON.stringify(files["templates.json"]));
-  setPlatform(p);
-  for (const [name, rows] of Object.entries(files)) {
-    if (name.startsWith("data/")) await p.writeText("/A/" + name, JSON.stringify(rows));
-  }
-  const s = new Store("/A");
-  s.today = "2026-02-01";
-  await s.load();
+  const { p, s } = await filingFixture();
   const current = () => s.openObligations.find(o => o.key === key)!;
   const reminder = () => upcomingReminders(s, 0).find(r => r.id.startsWith("charter.follow|" + key));
   return { p, s, current, reminder };

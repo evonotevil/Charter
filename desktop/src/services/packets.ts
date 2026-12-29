@@ -5,6 +5,7 @@ import { sha256Bytes } from "./hash";
 import { type ArchiveItem, type Company, type Document, type PacketTemplate, type PacketWatermark, type Party, archiveStateLabel, isNotApplicable, ref, stateNeedsAttention, latinPad, latinPadEnd, latinPadStart } from "../domain/models";
 import { type Obligation, expiryLabel, expiryOf, obligationStatus, reminderDays, reminderLocalDateTime } from "../domain/engine";
 import { filingCalendarEvent, remindersEnabled, systemCalendarOwnsReminders } from "./calendarSync";
+import { handoffText, messageText } from "../domain/filingText";
 import { safeName } from "../domain/folder";
 import { extname, platform } from "../platform/platform";
 import type { Store } from "../state/store";
@@ -410,32 +411,16 @@ export async function exportAll(c: Company, s: Store, includeOld: boolean, onPro
 
 // MARK: 交办文字
 
-export const obligationMessage = (o: Obligation) => `${o.company.name} 的「${o.rule.name}」${D.long(o.due)}截止，麻烦跟进，办妥后把回执发我。`;
+export { obligationMessage } from "../domain/filingText";
 
-function listLines(list: Obligation[]) {
-  return [...list].sort((a, b) => (a.due < b.due ? -1 : 1)).map((o, i) => `${i + 1}. ${o.company.name}：${o.rule.name}，${D.long(o.due)}截止`);
-}
-
-/** 交办文字（邮件格式，带称呼和主题行）。只复制，由用户自己粘贴发送。 */
+/** 只复制，由用户自己粘贴发送。 */
 export async function copyHandoff(party: Party, list: Obligation[], nudge = false) {
-  const greeting = party.contactName ? `${party.contactName}，您好：` : "您好：";
-  const intro = nudge
-    ? list.length === 1 ? "想跟进之前交给您的事项，请问目前进展如何？" : "想跟进之前交给您的以下事项，请问目前进展如何？"
-    : list.length === 1 ? "麻烦协助办理以下事项：" : `麻烦协助办理以下 ${list.length} 件事项：`;
-  const subject = list.length === 1
-    ? (nudge ? "跟进：" : "") + `${list[0].company.name}：${list[0].rule.name}（${D.short(list[0].due)}截止）`
-    : (nudge ? "跟进：" : "") + `${list.length} 件合规事项交办（最早 ${D.short([...list].map((o) => o.due).sort()[0])} 截止）`;
-  await platform().copyText(`主题：${subject}\n\n${greeting}\n\n${intro}\n${listLines(list).join("\n")}\n\n办妥后请把回执或新文件发给我，谢谢。`);
+  const text = handoffText(party, list, nudge);
+  await platform().copyText(text);
 }
 
 export async function copyMessage(list: Obligation[], nudge = false) {
-  let text: string;
-  if (list.length === 1) {
-    const o = list[0];
-    text = nudge ? `跟进：${o.company.name} 的「${o.rule.name}」${D.long(o.due)}截止，进展如何？办妥后把回执发我。` : obligationMessage(o);
-  } else {
-    text = (nudge ? "想跟进以下事项的进展：\n" : `麻烦协助办理以下 ${list.length} 件事项，办妥后把回执发我：\n`) + listLines(list).join("\n");
-  }
+  const text = messageText(list, nudge);
   await platform().copyText(text);
 }
 
