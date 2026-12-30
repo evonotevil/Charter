@@ -144,6 +144,20 @@ function livePorts(store: Store, s: LiveStore, m: LiveModules): Ports {
 
 // ---------- 界面用的小工具 ----------
 export const changeText: Record<DraftChange, string> = { recipient: "对接人", due: "截止日", details: "公司或事项名称", contacted: "联系记录", template: "模板内容" };
+const viewers = new WeakMap<Ports, Map<string, Set<() => void>>>();
+/** 同一份草稿可能同时开在详情和弹窗里。文字每一步都已存进草稿，另一处直接跟上，不算“在别处改过”；最后一处关掉才丢弃没改过的。 */
+export function joinDraft(ports: Ports, id: string, follow: () => void) {
+  let all = viewers.get(ports); if (!all) viewers.set(ports, (all = new Map()));
+  const map = all, set = map.get(id) ?? new Set<() => void>(); map.set(id, set); set.add(follow);
+  return {
+    tell: () => [...set].forEach((f) => { if (f !== follow) f(); }),
+    leave: (h: Draft | null) => {
+      set.delete(follow); if (set.size) return;
+      if (map.get(id) === set) map.delete(id);
+      if (h && !h.edited && h.session === ports.session) ports.drafts.discard(h);
+    },
+  };
+}
 /** 真正没写完的草稿：发出过的留作“上次写的”，不再当作待续。打开前都重新核对，丢弃过的不会被重建。 */
 export function unfinished(ports: Ports, group: string | null): Draft[] {
   return ports.editedDrafts(group).flatMap((h) => { const s = ports.drafts.validate(h); return s.kind === "ready" || (s.kind === "needsReview" && !s.changes.includes("contacted")) ? [s.draft] : []; });
