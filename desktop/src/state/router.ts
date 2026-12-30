@@ -10,7 +10,6 @@ import { type ChangeKind, type NodeRef, type ObligationStatus, uuid } from "../d
 import { platform } from "../platform/platform";
 import { ungrouped } from "./store";
 import { FilesBrowseSession } from "./filesBrowse";
-import type { CalendarView } from "./calendarView";
 
 export type Section = "structure" | "due" | "agents" | "overview" | "companies" | "files" | "people" | "parties" | "verify" | "sync" | "settings";
 /** 侧栏：五个工作页面（⌘1–⌘5），下面是工作区（设备与同步、设置）。 */
@@ -55,32 +54,18 @@ export const settingsGroups = (): { title: string; panes: SettingsPane[] }[] => 
   { title: "模板", panes: ["archiveItems", "groups", "purposes", "mailTemplates"] },
 ];
 
-/** 跨页或按完整申报键跳转时的快照。日历列表和外层页面分别记录滚动位置。 */
+/** 5.6：可返回的上一个位置。只记录从别处跳入的导航，侧栏切换会清空。 */
 export interface NavLocation {
   section: Section; companyOpen: boolean; companyID: string | null; companyTab: number;
   personID: string | null; obligationKey: string | null; agentID: string | null;
   filesPane: "files" | "inbox" | "trash"; scroll: number;
-  calendar?: CalendarView;
-  dueCompanyScope?: string | null;
 }
 const pageScroll = () => (typeof document === "undefined" ? 0 : (document.querySelector(".main .page") as HTMLElement | null)?.scrollTop ?? 0);
-const historyLimit = 20;
-const copyFilters = ({ group, company, party, range }: CalendarView["filters"]) => ({ group, company, party, range });
 
 export class Router {
-  private previous: NavLocation[] = [];
-  private next: NavLocation[] = [];
-  private navigationSession: string | null = null;
-  private pageID = 0;
-  private currentCalendar?: CalendarView;
-  private _section: Section = "companies";
-  get section() { return this._section; }
-  set section(section: Section) { this.navigate({ section }); }
-  get navigationID() { return this.pageID; }
-  get history() { return structuredClone(this.previous); }
-  get backTarget(): NavLocation | null { return structuredClone(this.previous.at(-1) ?? null); }
-  get forwardTarget(): NavLocation | null { return structuredClone(this.next.at(-1) ?? null); }
-  get calendarView() { return this.currentCalendar && structuredClone(this.currentCalendar); }
+  /** 返回栈，最多 20 层。 */
+  history: NavLocation[] = [];
+  section: Section = "companies";
   /** 公司总览里是否打开了某家公司的页面。 */
   companyOpen = false;
   settingsPane: SettingsPane = "reminders";
@@ -182,8 +167,6 @@ export class Router {
     const wasBound = this.inboxDataRoot !== null;
     this.inboxDataRoot = dataRoot;
     if (!wasBound) return;
-    // 旧版页面只有目录切换通知。已绑定新会话时，迟到的目录通知不能再清空新页面。
-    if (this.navigationSession === null) this.clearCalendarNavigation();
     this.inboxPendingBatches = [];
     this.activeInboxImport = null;
     this.inboxImportResults = [];
@@ -241,108 +224,53 @@ export class Router {
   }
 
   resetSelection() {
-    this.clearHistory("companies");
-    this.selectedObligationKey = null; this.selectedAgentID = null;
+    this.history = [];
     this.inboxPendingBatches = []; this.activeInboxImport = null; this.inboxImporting = false; this.inboxImportStatus = null; this.inboxImportProgress = null; this.inboxImportResults = [];
     this.sheet = null; this.calendarPreset = null; this._selectedCompanyID = null; this.selectedPersonID = null; this.groupFilter = null;
-    this.filesBrowse = new FilesBrowseSession(); this.filesFilter = 0; this.companyTab = 0; this.evidenceRecordFocus = null; this.companiesMode = "list"; this.showCalendar = false; this.companyOpen = false;
+    this.filesBrowse = new FilesBrowseSession(); this.filesFilter = 0; this.companyTab = 0; this.evidenceRecordFocus = null; this.companiesMode = "list"; this.showCalendar = false; this.section = "companies"; this.companyOpen = false;
     this.emit();
   }
 
-  /** Shell 绑定当前档案会话。同路径重载也会使此前的日历视角失效。 */
-  syncNavigationSession(session: string) {
-    if (this.navigationSession === session) return;
-    const first = this.navigationSession === null;
-    this.navigationSession = session;
-    if (first) return;
-    this.clearCalendarNavigation();
-    this.emit();
-  }
-
-  /** 在筛选、选择或滚动时同步更新。卸载时已完成跳转，旧回调不能覆盖新页。 */
-  saveCalendarView(session: string, navigationID: number, view: CalendarView): boolean {
-    if (!session || session !== this.navigationSession || navigationID !== this.pageID || this.section !== "due") return false;
-    // 页面状态可能还带有编辑器和业务对象。历史只接收导航需要的字段。
-    this.currentCalendar = {
-      filters: copyFilters(view.filters), key: view.key, picked: [...view.picked], scroll: view.scroll,
-      ...(view.status !== undefined && { status: view.status }),
-      ...(view.originalFilters && { originalFilters: copyFilters(view.originalFilters) }),
-    };
-    this.selectedObligationKey = view.key;
-    this.dueCompanyScope = null;
-    return true; // 不因列表滚动触发全局渲染。
-  }
-
-  private enter(section: Section) {
-    // 返回同一历史项也有新的页面实例。
-    this.pageID++;
-    if (this.currentCalendar?.originalFilters) this.selectedObligationKey = null;
-    this.currentCalendar = undefined;
-    this.dueCompanyScope = null;
-    this._section = section;
-  }
-  private clearHistory(section: Section) {
-    this.previous = []; this.next = [];
-    this.enter(section);
-  }
-  private clearCalendarNavigation() {
-    this.clearHistory(this.section);
-    this.selectedObligationKey = null; this.calendarPreset = null; this.showCalendar = false;
-  }
   private location(): NavLocation {
     return { section: this.section, companyOpen: this.companyOpen, companyID: this._selectedCompanyID, companyTab: this.companyTab,
-      personID: this.selectedPersonID, obligationKey: this.selectedObligationKey, agentID: this.selectedAgentID, filesPane: this.filesPane, scroll: pageScroll(),
-      ...(this.section === "due" && { calendar: this.calendarView, dueCompanyScope: this.dueCompanyScope }) };
+      personID: this.selectedPersonID, obligationKey: this.selectedObligationKey, agentID: this.selectedAgentID, filesPane: this.filesPane, scroll: pageScroll() };
   }
-  /** 同一目标重复打开不入栈。普通行选择用 saveCalendarView，显式打开另一事项用 openDue。 */
-  private navigate(target: Partial<NavLocation> & { section: Section }) {
+  /** 跨页面跳转前记下当前位置；同一页面内的切换不入栈。 */
+  private remember(next: Partial<NavLocation>) {
     const here = this.location();
-    if ((Object.keys(target) as (keyof NavLocation)[]).every(k => here[k] === target[k])) return;
-    this.previous = [...this.previous, here].slice(-historyLimit);
-    this.next = [];
-    this.enter(target.section);
+    const same = (Object.keys(next) as (keyof NavLocation)[]).every((k) => here[k] === next[k]);
+    if (same) return;
+    this.history = [...this.history, here].slice(-20);
   }
-  back() { this.travel(this.previous, this.next); }
-  forward() { this.travel(this.next, this.previous); }
-  private travel(from: NavLocation[], into: NavLocation[]) {
-    const to = from.pop();
+  get backTarget(): NavLocation | null { return this.history[this.history.length - 1] ?? null; }
+  back() {
+    const to = this.history[this.history.length - 1];
     if (!to) return;
-    into.push(this.location());
-    this.enter(to.section);
-    this.companyOpen = to.companyOpen; this._selectedCompanyID = to.companyID; this.companyTab = to.companyTab;
+    this.history = this.history.slice(0, -1);
+    this.section = to.section; this.companyOpen = to.companyOpen; this._selectedCompanyID = to.companyID; this.companyTab = to.companyTab;
     this.selectedPersonID = to.personID; this.selectedObligationKey = to.obligationKey; this.selectedAgentID = to.agentID; this.filesPane = to.filesPane;
-    this.currentCalendar = to.calendar; this.dueCompanyScope = to.dueCompanyScope ?? null;
     this.showCalendar = false; this.sheet = null;
-    const pageID = this.pageID;
     this.emit();
-    if (typeof document !== "undefined" && typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (this.pageID !== pageID) return;
+    if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => requestAnimationFrame(() => {
       const el = document.querySelector(".main .page") as HTMLElement | null; if (el) el.scrollTop = to.scroll;
     }));
   }
 
-  go(s: Section) { this.clearHistory(s); this.showCalendar = false; if (s === "companies") this.companyOpen = false; this.emit(); }
+  go(s: Section) { this.history = []; this.showCalendar = false; if (s === "companies") this.companyOpen = false; this.section = s; this.emit(); }
   openCalendar(preset: CalendarPreset = { range: { kind: "all" } }) { this.calendarPreset = preset; this.showCalendar = true; this.emit(); }
   openStructure(opts: { group?: string | null; check?: boolean; upwardFrom?: string | null } = {}) {
     if (opts.group) this.groupFilter = opts.group;
     this.structureUpward = opts.upwardFrom ?? null;
     if (opts.check) this.structureCheck = true;
-    this.showCalendar = false; this.section = "structure";
+    this.remember({ section: "structure" }); this.showCalendar = false; this.section = "structure";
     this.emit();
   }
-  openPerson(id: string) { this.navigate({ section: "people", personID: id }); this.selectedPersonID = id; this.showCalendar = false; this.emit(); }
-  openCompany(id: string, tab = this.companyTab, evidenceRecordFocus: EvidenceRecordFocus | null = null) { this.navigate({ section: "companies", companyOpen: true, companyID: id }); this.selectedCompanyID = id; this.companyTab = tab; this.evidenceRecordFocus = evidenceRecordFocus; this.companyOpen = true; this.companiesMode = "list"; this.showCalendar = false; this.emit(); }
+  openPerson(id: string) { this.remember({ section: "people", personID: id }); this.selectedPersonID = id; this.showCalendar = false; this.section = "people"; this.emit(); }
+  openCompany(id: string, tab = this.companyTab, evidenceRecordFocus: EvidenceRecordFocus | null = null) { this.remember({ section: "companies", companyOpen: true, companyID: id }); this.selectedCompanyID = id; this.companyTab = tab; this.evidenceRecordFocus = evidenceRecordFocus; this.companyOpen = true; this.companiesMode = "list"; this.showCalendar = false; this.section = "companies"; this.emit(); }
   /** beta.10：从公司页进日历时带上的公司范围，日历读取一次后清空。 */
   dueCompanyScope: string | null = null;
-  openDue(key?: string, opts: { companyID?: string } = {}) {
-    if (key || opts.companyID) {
-      const obligationKey = key || null, dueCompanyScope = opts.companyID ?? null;
-      this.navigate({ section: "due", obligationKey, dueCompanyScope });
-      this.selectedObligationKey = obligationKey; this.dueCompanyScope = dueCompanyScope;
-    } else this.navigate({ section: "due" });
-    this.showCalendar = false; this.emit();
-  }
-  openAgent(id: string) { this.navigate({ section: "agents", agentID: id }); this.selectedAgentID = id; this.showCalendar = false; this.emit(); }
+  openDue(key?: string, opts: { companyID?: string } = {}) { this.remember({ section: "due" }); if (key) this.selectedObligationKey = key; this.dueCompanyScope = opts.companyID ?? null; this.showCalendar = false; this.section = "due"; this.emit(); }
+  openAgent(id: string) { this.remember({ section: "agents", agentID: id }); this.selectedAgentID = id; this.showCalendar = false; this.section = "agents"; this.emit(); }
   openSettings(pane: SettingsPane = "reminders", groupID?: string | null) {
     if (pane === "sync") this.section = "sync";
     else { this.section = "settings"; this.settingsPane = pane; }

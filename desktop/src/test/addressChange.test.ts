@@ -309,9 +309,7 @@ describe("注册地址写入、失败回滚和撤销", () => {
     expect(s.openObligations.some(o => o.key === plan.preview.events[0].key)).toBe(false);
   });
 
-  it.each([
-    ["filing", "filingHandled"], ["address", "addressChanged"], ["document", "missingEvidence"],
-  ])("已有后续相关操作 %s 时原会话撤销也说明原因", async (what, reason) => {
+  it.each(["filing", "address", "document"] as const)("已有后续相关操作 %s 时撤销停止", async what => {
     const { s, request } = await setup();
     const plan = ready(s.previewAddressChange(request));
     const result = await plan.confirm();
@@ -320,7 +318,7 @@ describe("注册地址写入、失败回滚和撤销", () => {
     if (what === "address") s.editCompanyField(s.company("c1")!, "registeredAddress", "后续更正", "注册地址");
     if (what === "document") s.commit(d => { d.documents.find(x => x.id === "current")!.notes = "已复核"; });
     const before = s.data;
-    expect(await result.undo()).toEqual({ kind: "conflict", reason });
+    expect((await result.undo()).kind).toBe("conflict");
     expect(s.data).toBe(before);
   });
 });

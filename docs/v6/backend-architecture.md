@@ -46,26 +46,8 @@
 | `workbench.getWorkQueue(store, { session, group })` | `items` 为可行动队列，`preview` 最多三项。逾期申报、已过期文件、需要跟进、今天至 30 天内到期、原件缺失依次排列。已联系未到跟进日只进 `waiting`，逾期优先。每个申报只分入一个队列，`counts[k]` 与 `rows[k].length` 一致。用 `key` 调用申报定位，文件按 `documentID` 进入详情。`collapsed` 默认关闭，用 `setWorkQueueCollapsed(store, session, collapsed)` 记住本机折叠状态 |
 | `workbench.getWorkbench(store, { session, group, horizon })` | 明细统计。默认查看未来 30 天，可设 0–365 天。逾期、今天、将来及催办可能交叠，`filings.all` 按完整键去重。缺件按应有条目、异常按现行文件计，两者有重叠。另有 `unverified` 和只列已编辑项的 `drafts`。恢复草稿用 `store.filingDrafts.validate(handle)`，避免重新创建已删除内容。跨公司草稿只在能看到全部涉及公司的品牌范围显示 |
 | `companyShortcuts.getCompanyShortcuts(store, { session, group })` | 返回本机当前目录的 `pinned`、`recent` 公司 ID。实际打开公司页后用 `updateCompanyShortcuts(store, { session, companyID, action })`，支持 `visit / pin / unpin / forget`。最近去重保留五家。写入成功后由调用方重新查询。旧路由的全局最近访问不自动迁入 |
-| `globalSearch.searchWorkspace(store, { session, group, query, kinds, limit })` | 公司、人员、中介、现行文件和当期申报统一搜索。支持简繁、全半角和跨字段多词匹配。`total` 截断前计数，`hits` 默认 30 条、最多 100 条。按 `kind` 与 `id` 定位，用 `sameName`、`subtitle` 和 `matchedFields` 辅助区分。品牌范围只列关联人员、对应中介、该品牌的公司档案与申报。个人文件只参与全局检索。不读原件或检索正文和内部备注。可在空闲时调用 `prepareWorkspaceSearch(store, { session, group })` 预建索引 |
+| `globalSearch.searchWorkspace(store, { session, group, query, kinds, limit })` | 公司、人员、中介、现行文件统一搜索。支持简繁、全半角和跨字段多词匹配。`total` 截断前计数，`hits` 默认 30 条、最多 100 条。按 `kind` 与 `id` 定位，用 `sameName`、`subtitle` 和 `matchedFields` 辅助区分。品牌范围只列关联人员、对应中介和公司档案。个人文件只参与全局检索。不读原件或检索正文和内部备注。可在空闲时调用 `prepareWorkspaceSearch(store, { session, group })` 预建索引 |
 | `globalSearch.resolveSearchTarget(store, hit, action)` | 默认 `open` 打开详情。公司另有 `filings / missing / packet / structure`。返回目标，不触发业务写入。显式复制用 `await copySearchValue(store, hit, field)`，支持显示标题、非空公司注册编号。遇到 `changed`、`notFound` 时重查。`copiedPrevious` 表示写入剪贴板后来源已变化 |
-
-### 第九批 · 从搜索打开申报
-
-`SearchKind` 新增 `"filing"`，沿用全局检索的范围和计数。查询 `kinds: ["filing"]` 可只取申报。不传 `kinds` 时默认包含。匹配事项名、当地名称、公司名、别名与曾用名，相关性相同时按实际截止日排序。只返回当前未办结事项，周期申报取当期，同日同类变更逐件保留。键有歧义时排除该项。
-
-- 命中结果的 `id` 和 `key` 都是完整事项键。`ownerKey` 为 `company:<公司 ID>`，`title` 为事项名，`subtitle` 包含公司与实际截止日。只可复制标题。公司结果的动作 `filings` 仍用于打开该公司的申报列表。
-- 打开前调用 `resolveSearchTarget(store, hit, "open")`。成功后把 `target.key` 交给 `router.openDue`。目标为 `{ kind: "filing", key }`。改期或显示字段变化返回 `changed`，办结、移出品牌或不再生成时返回 `notFound`，不替换成下一期。更换品牌后须重新查询。
-- Claude 接线时移除 `v6search.ts` 的额外申报扫描，保留各分类原有条数上限。按第二轮约定，⌘K 全局搜索传 `group: null`，不跟随总览的品牌筛选。仅在明确限定品牌的入口传入品牌 ID。先在 `V6Search.tsx` 处理申报动作，避免落入文件分支。起草前同样复核目标，再用完整键重新查询联系人和进度。
-
-### 第九批 · 日历前进和后退
-
-`NavLocation.calendar` 为可选的 `CalendarView`，只存于本次档案会话。以下是 `state/router.ts` 和 `state/calendarView.ts` 的接线顺序。
-
-1. **绑定**　主界面在档案载入和会话更换时调用 `router.syncNavigationSession(store.filingSession)`。页面捕获当时的 `session` 和 `router.navigationID`。将导航编号用作日历组件的 React key，使日历内显式跳转也能重新初始化。切勿在旧回调里重新读取这两个标识。
-2. **保存**　筛选、多选、当前选择或列表滚动变化时，在离开之前调用 `router.saveCalendarView(session, navigationID, { filters, key, picked, scroll, status, originalFilters })`。`picked` 为完整键数组，`scroll` 为列表的 `scrollTop`，`status` 为 `"" | "todo" | "followUp" | "waiting"`。若临时放宽了条件，把原筛选存在 `originalFilters`。只记普通视角时省略此项。该方法同时更新当前事项，返回 `false` 表示页面或会话已失效。不要等到卸载才保存。
-3. **往返**　用 `router.back()`、`router.forward()` 移动，通过 `backTarget`、`forwardTarget` 判断入口状态。历史最多 20 层。普通选行不增加层数，显式跳转其他事项或其他页面才入栈。后退后打开新目标会清空前进记录。侧栏 `go()` 和切换档案清空两侧历史。
-4. **复核**　若 `router.calendarView` 有值，调用 `restoreCalendarView(store, { session, view })`。返回 `ready` 后使用返回的 `view` 并同步回路由，列表渲染后恢复内部滚动。外层页面滚动由 Router 处理。`removedPicked` 是本次移出的多选项。`unavailableKey` 非空时保留未选中状态，禁止自动选首行。临时目标失效会恢复原筛选。遇到 `invalidScope` 停止恢复并提示重新选范围，遇到 `sessionMismatch` 或 `unavailable` 暂停处理。
-5. **新入口**　没有历史视角时处理 `dueCompanyScope` 或通过 `resolveFilingTarget` 定位本次指定的事项。前进与后退按钮、快捷键和列表滚动由界面接入。无需持久化到共享数据或本机偏好。
 
 ## 注册地址变更
 
@@ -87,15 +69,8 @@
 
 - **范围**　通过 `previewAddressChange` 预览并确认后保存的新记录带有可选的 `addressUndo`。历史记录缺少此字段时不要显示可撤销状态。旧页面直接调用 `editCompanyField` 或 `recordStructuredChange` 的记录没有该依据。不从摘要提取旧地址。
 - **效果**　成功返回 `undone`，移除该笔记录及其动态生成的未操作申报。只恢复本次改动的地址和本次新增的文件标记。未生效预约仅取消其计划及相关影响。已生效预约使用实际生效时的地址前值。同日预约按录入顺序生效。历史中涉及本次改动集合的旧撤销快照失效，保留无关集合的撤销步骤。
-- **冲突**　`store.undoAddressChange({ session, changeID })` 和 `saved.undo()` 共用 `UndoAddressChangeResult`。当 `kind === "conflict"` 时，必有 `reason`，不会撤销本次变更。地址预览的 `confirm()` 仍使用原有返回格式。
+- **冲突**　已办理关联申报、有后续地址变更、文件记录被编辑、标记被后续变更共用、标识不唯一或撤销依据缺失时，返回 `conflict`，不改档案。文件按标记后的记录内容核对，跨系统恢复导致记录路径改变也可能阻止撤销。旧会话返回 `sessionMismatch`。其余写入状态与提交相同。
 
-| `reason` | 触发条件 | 建议界面处理 |
-|---|---|---|
-| `filingHandled` | 关联申报已有办理记录，包括交办、办结、备注或改期。仅自动生成且从未操作的事项不阻止撤销 | 显示「关联申报已有办理记录」，提供「另记更正」入口，保留申报历史 |
-| `addressChanged` | 同一家公司已有后续改址、更正或预约，或已生效地址与可靠记录不符。后来改回相同地址也需按顺序处理 | 提示查看后续地址记录，再决定是否另记更正 |
-| `missingEvidence` | 缺少可靠撤销依据，例如旧记录缺少 `addressUndo`、标识有歧义、文件记录已改变、更新标记被共用，或写入期间原快照失效 | 提示重新载入并核对历史。这里的依据指安全恢复所需的信息，无需用户为此补传证明文件 |
-
-先检查变更和公司标识是否唯一。确认目标后若多项条件同时成立，优先提示关联申报已有办理记录，再检查后续地址记录。文件按标记后的记录内容核对，跨系统恢复导致记录路径改变也可能阻止撤销。`sessionMismatch`、`unavailable`、`externalChange`、`saveFailed`、`recoveryRequired` 仍分别处理，不能用这三个原因替代。
 
 以上保护适用于单个 Store 的串行保存。外部变化按文件修改时间识别，关联依据核查归属、版本和文件元数据。未对原件逐字节验证，也不保证跨设备同时写入或进程意外退出时的原子性。
 
@@ -209,7 +184,6 @@
 ```sh
 npm test -- src/test/v6-baseline.test.ts src/test/archivePreflight.test.ts src/test/filing{Target,FollowUp,Contacts,Confirmation,Text,Drafts}.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/{workbench,workQueue,companyShortcuts,globalSearch,workspaceSearch,workspacePerf,draftStorage,filingDraftText}.test.ts --maxWorkers=2 --minWorkers=1
-npm test -- src/test/{filingSearch,calendarHistory,calendarView}.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/address{Change,Undo}.test.ts src/test/eventDeadlines.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/packet{Selection,Plan,Protection,Recovery,Output,History}.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/{backupLifecycle,backupMetadata,backupPlan,backupRollback,restoreNames,fullbackup,v561-backup-crossos}.test.ts --maxWorkers=2 --minWorkers=1
@@ -220,4 +194,4 @@ npm test -- --maxWorkers=2 --minWorkers=1
 
 `src/test/fixtures/charter-5.6.1-v1.json` 是手工构造的精简虚构格式 1 备份内容。测试以 JSZip 在内存中组装，独立于当前导出器，验证旧回执、发送记录、自定义模板、改期、跟进、撤销及同日多次变更。另用内置模板和完整示例档案检查预检结果和只读约束。尚未验证真实档案迁移、系统通知投递和跨设备同步。
 
-已核对 Claude 第二轮更新报告和 `v6/frontend@3fc05f5` 的接口调用。联系补录已接入 `contactedOn`、`contactID` 和 `invalid` 处理。申报搜索、日历历史和按变更 ID 撤销的原因已提供后端接口，待前端接线。准备文件包快捷键由界面注册。真实系统安全存储和双端同步仍待验证。跨品牌合写与多件邮件格式仍需产品确认。交接时分别列明云端工作区分支与 SHA、远程分支与 SHA、推送状态、测试结果和未覆盖平台。
+已核对 Claude 第二轮交接报告。待联调项包括申报搜索、导航前进与后退时恢复日历视角、由界面注册准备文件包快捷键、联系补录和按变更 ID 撤销的页面接线、真实系统安全存储和双端同步验证。跨品牌合写与多件邮件格式仍需产品确认。交接时分别列明云端工作区分支与 SHA、远程分支与 SHA、推送状态、测试结果和未覆盖平台。

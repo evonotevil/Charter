@@ -1,11 +1,9 @@
 // 全局搜索只投影允许检索的档案字段。返回对象标识，前端按显式动作导航。
 import { freshnessLabel } from "../domain/engine";
-import { long } from "../domain/day";
 import { documentLabel, isActiveOn, partyKindLabel, refKey } from "../domain/models";
-import { createWorkspaceIndex, type SearchEntry, type SearchHit, type SearchKind } from "../domain/workspaceSearch";
+import { createWorkspaceIndex, type SearchEntry, type SearchKind, type SearchMatchField } from "../domain/workspaceSearch";
 import { platform } from "../platform/platform";
 import type { Store } from "./store";
-import { scopedOpenFilings } from "./filingScope";
 import { resolveWorkspaceScope, type WorkspaceRequest } from "./workspaceScope";
 
 export interface WorkspaceSearchRequest extends WorkspaceRequest {
@@ -16,14 +14,19 @@ export interface WorkspaceSearchRequest extends WorkspaceRequest {
 
 export type SearchNavigation = "open" | "filings" | "missing" | "packet" | "structure";
 export type SearchCopyField = "title" | "registrationNumber";
-export type WorkspaceHit = SearchHit & {
+export interface WorkspaceHit {
   session: string;
   group: string | null;
+  kind: SearchKind;
+  id: string;
+  title: string;
+  subtitle: string;
+  matchedFields: SearchMatchField[];
   sameName: boolean;
   ownerKey?: string;
   actions: SearchNavigation[];
   copyFields: SearchCopyField[];
-};
+}
 
 type Scope = Extract<ReturnType<typeof resolveWorkspaceScope>, { kind: "ready" }>;
 type Entry = SearchEntry & { ownerKey?: string; registrationNumber?: string };
@@ -101,12 +104,8 @@ function buildCatalog(s: Store, scope: Scope) {
     entries.push({ kind: "person", id: person.id, title: person.name,
       subtitle: join(person.aliases[0], related.slice(0, 2).join("、")), aliases: person.aliases, context: related });
   }
-  for (const o of scopedOpenFilings(s, companyIDs)) {
-    if (o.record?.partyID) parties.add(o.record.partyID);
-    // 用完整事项键区分同日变更。改期只影响显示与排序，不会更换键。
-    entries.push({ kind: "filing", id: o.key, title: o.rule.name, ownerKey: refKey({ kind: "company", id: o.company.id }),
-      subtitle: join(o.company.name, long(o.due) + "截止"), filingDue: o.due,
-      aliases: [o.rule.localName], context: [...o.company.aliases, ...o.company.formerNames] });
+  if (companyIDs) for (const o of s.openObligations) {
+    if (companies.has(o.company.id) && o.record?.partyID) parties.add(o.record.partyID);
   }
   for (const p of unique(s.data.parties).values()) {
     if (companyIDs && !parties.has(p.id)) continue;
@@ -139,7 +138,7 @@ const catalogs = new WeakMap<Store, { deps: unknown[]; catalog: ReturnType<typeo
 function catalogFor(s: Store, scope: Scope) {
   const d = s.data;
   const deps = [scope.session, scope.group, s.today, s.missingFiles, d.companies, d.people, d.parties, d.documents,
-    d.appointments, d.holdings, d.groups, d.library, d.records, d.changes];
+    d.appointments, d.holdings, d.groups, d.library, scope.group && d.records, scope.group && d.changes];
   const last = catalogs.get(s);
   if (last && last.deps.every((value, index) => value === deps[index])) return last.catalog;
   const catalog = buildCatalog(s, scope);
@@ -180,8 +179,7 @@ function currentEntry(s: Store, hit: WorkspaceHit) {
   if (scope.kind !== "ready") return scope;
   const entry = catalogFor(s, scope).byID.get(key(hit));
   if (!entry) return { kind: "notFound" as const };
-  if ((hit.kind === "filing" && hit.key !== entry.id) ||
-    entry.title !== hit.title || entry.subtitle !== hit.subtitle || entry.ownerKey !== hit.ownerKey)
+  if (entry.title !== hit.title || entry.subtitle !== hit.subtitle || entry.ownerKey !== hit.ownerKey)
     return { kind: "changed" as const };
   return { kind: "ready" as const, entry };
 }
@@ -197,7 +195,6 @@ export function resolveSearchTarget(s: Store, hit: WorkspaceHit, action: SearchN
       return { kind: "invalidAction" as const };
     return { kind: "ready" as const, session, group, target: { kind: action, companyID: id } };
   }
-  if (kind === "filing") return { kind: "ready" as const, session, group, target: { kind: "filing" as const, key: id } };
   return { kind: "ready" as const, session, group, target: { kind, id } };
 }
 

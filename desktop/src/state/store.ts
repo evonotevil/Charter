@@ -1759,7 +1759,6 @@ export class Store {
         return { kind: "externalChange" };
     } catch { return { kind: "unavailable" }; }
     if (!current() || !patch) return { kind: "conflict" };
-    if ("kind" in patch) return patch;
     const writes = Object.entries(patch);
     const conflict = new Error("变更保存期间档案已改变");
     let result: AddressWriteResult = { kind: "saved" };
