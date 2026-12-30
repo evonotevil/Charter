@@ -23,6 +23,9 @@ import { LogoMark } from "../ui/Logo";
 import { isNarrowWindow } from "../ui/uistyle";
 import { StructureView } from "./Structure";
 import { DueView } from "./Due";
+import { V6Calendar } from "./V6Calendar";
+import { V6Companies } from "./V6Workbench";
+import { v6On } from "./v6view";
 import { VerifyView } from "./Trust";
 import { useTrashJanitor } from "./Lifecycle";
 import * as D from "../domain/day";
@@ -139,7 +142,7 @@ function Sidebar() {
           ]} /></>}
         </div>
         <button className="side-search" onClick={() => router.open({ kind: "quickSearch" })} aria-label={rail ? "搜索公司或人" : undefined} title={rail ? `搜索（${shortcutLabel("K")}）` : undefined}>
-          <Icon name="magnifyingglass" size={15} /><span className="lbl">搜索公司或人</span><kbd>{shortcutLabel("K")}</kbd>
+          <Icon name="magnifyingglass" size={15} /><span className="lbl">{v6On() ? "搜索" : "搜索公司或人"}</span><kbd>{shortcutLabel("K")}</kbd>
         </button>
       </div>
       <nav className="nav" aria-label="主要页面">{sections.map((x, i) => navButton(x, i))}</nav>
@@ -162,9 +165,9 @@ function Page({ calendarFeedback }: { calendarFeedback: ReactNode }) {
   const { router } = useApp();
   switch (router.section) {
     case "structure": return <StructureView />;
-    case "due": return <DueView feedback={calendarFeedback} />;
+    case "due": return v6On() ? <V6Calendar feedback={calendarFeedback} /> : <DueView feedback={calendarFeedback} />;
     case "agents": case "parties": case "people": return <PeopleView />;
-    case "overview": case "companies": return <CompaniesView />;
+    case "overview": case "companies": return v6On() ? <V6Companies /> : <CompaniesView />;
     case "files": return <FilesView />;
     case "verify": return <VerifyView />;
     case "sync": return <SyncView />;
