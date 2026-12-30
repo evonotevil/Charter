@@ -7,7 +7,7 @@ import { filingFixture } from "./filingFixture";
 const recipient = { contactName: "林小姐", partyName: "示例秘书处" };
 
 describe("申报草稿初始文字", () => {
-  it("单件按用户指定的默认模板生成，套用主联系人、改期、缺件和署名等全部标签", async () => {
+  it("单件首次交办按用户指定的默认模板生成，套用主联系人、改期、缺件和署名等全部标签", async () => {
     const { s } = await filingFixture();
     const type = s.data.library.documentTypes[0];
     s.commit(d => {
@@ -24,8 +24,47 @@ describe("申报草稿初始文字", () => {
     });
     await s.flushWrites();
     const annual = s.openObligations.find(o => o.rule.id === "hk.annual-return")!;
-    const text = filingDraftText(s, { ...recipient, contactName: "Amy Lin" }, [annual], true, "email");
+    const text = filingDraftText(s, { ...recipient, contactName: "Amy Lin" }, [annual], false, "email");
     expect(text).toBe("主题：香港 / 示例一号有限公司 / 周年申报表\n\nHi Amy,\n请示例秘书处跟进，2026年2月10日截止，剩余9天。缺：证书\n\n林 / 法务");
+    const follow = filingDraftText(s, { ...recipient, contactName: "Amy Lin" }, [annual], true, "email");
+    expect(follow).toContain("Hi Amy,");
+    expect(follow).toContain("2026年2月10日");
+    expect(follow).toContain("进展");
+    expect(follow).not.toContain("缺：证书");
+  });
+
+  it("同一件申报从首次交办到确认联系再到跟进，主题和正文都切换，署名只出现一次", async () => {
+    const { s, p } = await filingFixture();
+    s.saveSettings(settings => { settings.mailSignature = "  林 / 法务  "; });
+    await s.flushWrites();
+    const item = s.openObligations.find(o => o.rule.id === "hk.address-change")!;
+    const request = { session: s.filingSession, keys: [item.key], channel: "email" as const };
+    const first = s.filingDrafts.open({ ...request, purpose: "handoff" });
+    if (first.kind !== "ready") throw new Error(first.kind);
+    expect(first.draft.text).toContain("麻烦确认所需材料和时间安排");
+    expect((await s.confirmFilingContact(first.draft)).kind).toBe("recorded");
+    const next = s.filingDrafts.open({ ...request, purpose: "followUp" });
+    if (next.kind !== "ready") throw new Error(next.kind);
+    const { text } = next.draft;
+    expect(text).not.toBe(first.draft.text);
+    expect(text).toMatch(/^主题：跟进/);
+    expect(text).toContain(item.company.name);
+    expect(text).toContain(item.rule.name);
+    expect(text).toContain("2026年2月9日");
+    expect(text).toContain("进展如何");
+    expect(text).not.toContain("麻烦确认所需材料和时间安排");
+    expect(text.match(/林 \/ 法务/g)).toHaveLength(1);
+    expect(text.endsWith("\n\n林 / 法务")).toBe(true);
+    expect((await s.filingDrafts.copy(next.draft)).kind).toBe("copied");
+    expect(p.clipboard).toBe(text);
+  });
+
+  it("单件跟进没有联系人和署名时保留通用称呼，末尾没有空行", async () => {
+    const { s } = await filingFixture();
+    const text = filingDraftText(s, { ...recipient, contactName: "" }, [s.openObligations[0]], true, "email");
+    expect(text).toContain("\n\n您好：\n\n");
+    expect(text).toContain("进展如何");
+    expect(text.trim()).toBe(text);
   });
 
   it("单件默认使用内置模板，无称呼、无缺件或已逾期时填入对应文字", async () => {

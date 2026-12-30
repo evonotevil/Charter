@@ -52,6 +52,25 @@ function list(s: Store) {
 }
 
 describe("申报草稿本机存储", () => {
+  it("旧版单件跟进邮件已手工编辑时，升级后保留原文并要求复核新模板", async () => {
+    const { s, p, secrets } = await setup();
+    const annual = s.openObligations.find(o => o.rule.id === "hk.annual-return")!;
+    const follow = ready(s.filingDrafts.open({ ...request(s, [annual.key]), purpose: "followUp" }));
+    ready(s.filingDrafts.save(follow, body));
+    expect((await flush(s)).kind).toBe("saved");
+    const [[key, raw]] = secrets;
+    const legacy = JSON.parse(raw);
+    legacy.drafts[0].source.generatedText = "麻烦确认所需材料和时间安排，谢谢。";
+    secrets.set(key, JSON.stringify(legacy));
+    const next = await restart();
+    const [entry] = list(next);
+    expect(await next.filingDrafts.copy(entry)).toMatchObject({
+      kind: "needsReview", changes: ["template"], draft: { text: body },
+      current: { generatedText: expect.stringContaining("进展如何") },
+    });
+    expect(p.clipboard).toBe("");
+  });
+
   it("替换时旧密文暂时无法删除，下一次打开仍不能恢复旧正文", async () => {
     const { s, secretSet, secrets } = await setup();
     edit(s);

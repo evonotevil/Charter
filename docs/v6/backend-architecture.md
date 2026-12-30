@@ -14,7 +14,7 @@
 尚未接入页面，不执行迁移。新接口使用 `store.filingDrafts`。旧页面的 `store.draft`、`store.confirmSent` 仍供旧交互使用，不能用来自动保存编辑内容。
 
 1. **分组**　`groupFilingContacts(store, keys)` 按当前经办方 ID 和联络目的拆分明确选中的申报。未分配和已不在当期的键列入 `excluded`。同名中介仍分开。起草时默认使用中介的主联系人。确认已联系时可单独选择实际对接人。
-2. **起草和恢复**　从选择事项时保留的 `session` 和完整键创建请求。调用 `store.filingDrafts.open({ session, keys, purpose, channel })`，一次只接收一组。目的为 `handoff` 或 `followUp`，渠道为 `email` 或 `message`。同一组重新排序不新建草稿。单件邮件使用默认模板和模板中的署名标签，多件沿用编号清单并附一次署名。`list(session)` 返回请求索引，含 `revision`、`edited`、`updatedAt`。只打开过的草稿不进入工作台或本机存档。
+2. **起草和恢复**　从选择事项时保留的 `session` 和完整键创建请求。调用 `store.filingDrafts.open({ session, keys, purpose, channel })`，一次只接收一组。目的为 `handoff` 或 `followUp`，渠道为 `email` 或 `message`。同一组重新排序不新建草稿。单件首次交办邮件使用默认模板，单件跟进使用独立的进度询问文案，带称呼、公司、事项、截止日和一次署名。多件沿用编号清单并附一次署名。已编辑的旧跟进邮件保留原文，生成内容变化时按 `needsReview` 处理。`list(session)` 返回请求索引，含 `revision`、`edited`、`updatedAt`。只打开过的草稿不进入工作台或本机存档。
 3. **编辑和复核**　`save(draft, text)` 同步更新内存并排队写本机安全存储。后续操作请使用返回的最新版 `draft`。遇到 `needsReview` 时保留手写正文，展示 `changes` 和最新依据 `current`。用户核对后传 `save(draft, text, current)`。再次变化会继续要求核对。`blocked` 禁止复制和确认，允许取回已有正文。`conflict` 表示该版本已被修改或丢弃，旧编辑器应保留自己的输入。用户明确丢弃时调用 `discard(draft)`。
 4. **复制**　`await store.filingDrafts.copy(draft)` 只复制已保存并通过复核的内容，不发信、不改交办状态。区分空正文、复制失败和复制期间版本变化的 `copiedPrevious`。最后一种情况下系统剪贴板已有之前的文字。
 5. **记录联系**　用户明确确认后调用 `await store.confirmFilingContact(draft)`。校验整组后登记联系，保留申报未完成状态。返回 `recorded` 后可用 `undo()` 撤销本批，结果为 `undone`、`conflict`（含冲突事项的 `keys`）或 `stale`。新接口由页面提示，旧版完成操作的撤销可传 `{ silent: true }` 关闭内置提示。`saveFailed` 表示修改只保留在内存，可用 `store.retrySave()` 重试写盘。不要再次提交联系。日志不含草稿正文。
