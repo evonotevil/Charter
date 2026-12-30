@@ -88,13 +88,28 @@ export interface ArchiveRequest {
   source?: string; originalFileName?: string; links?: EvidenceLink[]; sha256?: string;
 }
 
+export class ImportCommitError extends ArchiveError {
+  constructor(readonly code: "conflict" | "externalChange" | "sourceChanged" | "draftSaveFailed") { super("导入未完成，请重新核对材料和档案。"); }
+}
+
+interface ReviewedImport {
+  current: (deep?: boolean) => boolean;
+  remaining: PendingImport | null;
+  documentIDs: string[];
+  groupID?: string;
+}
+
 export interface ArchiveBatchOptions {
+  /** 仅用于经 prepareImportBatch 复核的选择，旧向导仍由调用者处理品牌和补件。 */
+  review?: ReviewedImport;
   /** 与归档记录同批落盘移除的待整理行；文件副本暂留，供同会话撤销恢复。 */
   removeInboxIDs?: string[];
 }
 
 /** 导入列表的一行。 */
 export interface ImportItem {
+  /** 仅在本机草稿中为本行预留文档 ID，以便核对重试。 */
+  archiveID?: string;
   id: string; path: string; folderHint?: string; recognized: boolean; usedModel?: boolean;
   typeID?: string; owner?: NodeRef; newCompanyKey?: string; issueDate?: Day; expiryDate?: Day; include: boolean;
   evidence: string[]; confidence: number; needsReview: boolean; typeUncertain: boolean; ownerUncertain: boolean; confirmed: boolean; typeConfirmed?: boolean; ownerConfirmed?: boolean;
@@ -102,6 +117,7 @@ export interface ImportItem {
 }
 export interface CompanyDraft { key: string; name: string; jurisdiction: string; incorporationDate?: Day; registrationNumber: string; create: boolean }
 export interface PendingImport {
+  batchID?: string; archiveCreatedAt?: string;
   deviceID: string; savedAt: number; context: { kind: "company" | "group"; id: string } | null; rows: ImportItem[]; drafts: CompanyDraft[];
 }
 export const pendingRemaining = (p: PendingImport) => p.rows.filter((r) => r.include).length;
@@ -245,8 +261,9 @@ export class Store {
     if (this.isImporting) { this.setError("文件正在归档，请完成后再切换数据文件夹。"); return; }
     // 5.5.5：先把排队中的修改写回旧文件夹；写不成就不切换，免得写进新文件夹
     if (!(await this.ensureSaved("更换数据文件夹"))) return;
-    if (this.restoringBackup) return;
+    if (this.restoringBackup || this.isImporting) return;
     platform().prefSet("dataRoot", root);
+    this.pendingImport = null;
     this.folder = new FolderStore(root);
     await this.load();
   }
@@ -299,7 +316,7 @@ export class Store {
     if (mode === "copy" && this.data.settings.calendarName === localCalendarName) { this.saveSettings((s) => { s.calendarName = "Charter"; }); await this.flushWrites(); }
   }
 
-  async load(replaced = false) {
+  async load(replaced: boolean | "rollback" = false) {
     if (this.restoringBackup && !replaced) return;
     // 先使旧句柄失效。确认目录和创建标记后，才允许已编辑的草稿进入新会话。
     this._filingSession = uuid();
@@ -341,7 +358,7 @@ export class Store {
       const modified = await f.modificationDates();
       if (gen !== this.loadGeneration) return;
       this.data = next;
-      await this.filingDrafts.reload(this.filingSession, replaced);
+      await this.filingDrafts.reload(this.filingSession, !!replaced);
       if (gen !== this.loadGeneration) return;
       this.lastLoaded = modified;
       this.undoStack = []; this.redoStack = [];
@@ -355,6 +372,9 @@ export class Store {
       }
       if (!rawGroups && next.groups.length) await this.persist(["groups"]);
       this.applyDuePendingChanges();
+      if (gen !== this.loadGeneration) return;
+      if (replaced === true) this.savePendingImport(null);
+      else this.readPendingImport();
       this.afterChange();
       void this.afterLoad();
     } catch (e) {
@@ -371,7 +391,6 @@ export class Store {
 
   private async afterLoad() {
     try {
-      await this.loadPendingImport();
       await this.pruneUndoArea();
       if (await needsDailySnapshot(this.folder)) { try { await this.createSnapshot("每日自动备份"); } catch { /* 忽略 */ } }
       this.snapshots = await listSnapshots(this.folder);
@@ -529,38 +548,81 @@ export class Store {
     return this.replace({}, { label, before, createdFiles });
   }
 
-  // MARK: 未完成的导入（按设备保存在数据文件夹里）
+  // MARK: 未完成的导入（仅保存在本机）
 
   pendingImport: PendingImport | null = null;
-  /** 导入草稿只存在本机（不同步），按数据文件夹区分。 */
   private get pendingImportKey() { return "pendingImport:" + this.folder.root; }
+  private importRaw: string | null = null;
+  private importInMemory = false;
 
-  async loadPendingImport() {
-    try {
-      const text = platform().prefGet(this.pendingImportKey);
-      const raw = text ? (JSON.parse(text) as PendingImport) : null;
-      this.pendingImport = raw?.rows?.length ? raw : null;
-    } catch { this.pendingImport = null; }
-    this.emit();
+  private normalizeImport(draft: PendingImport, prior?: PendingImport | null): PendingImport {
+    // 旧版没有批次和预留文档标识。旧向导每次提交全表时也不携带这些字段。
+    const ids = new Map(prior?.rows.map(r => [r.id, r.archiveID]));
+    const continuing = prior && draft.rows.some(r => ids.has(r.id));
+    return {
+      ...draft, context: draft.context ?? null, drafts: draft.drafts ?? [],
+      batchID: draft.batchID || (continuing && prior.batchID) || uuid(),
+      archiveCreatedAt: this.folder.createdAt,
+      rows: draft.rows.map(row => ({ ...row, archiveID: ids.get(row.id) || row.archiveID || uuid() })),
+    };
   }
 
-  /** 保存草稿；没有识别完的行时删除草稿。 */
-  savePendingImport(draft: PendingImport | null) {
-    if (!draft || !draft.rows.some((r) => r.recognized)) {
-      this.pendingImport = null;
-      platform().prefSet(this.pendingImportKey, null);
-    } else {
-      this.pendingImport = draft;
-      try { platform().prefSet(this.pendingImportKey, JSON.stringify(draft)); } catch { /* 本机存储写不进去时只留在内存里 */ }
+  private readPendingImport() {
+    if (this.importInMemory && this.pendingImport && this.pendingImport.archiveCreatedAt === this.folder.createdAt) return;
+    this.pendingImport = null;
+    this.importInMemory = false;
+    this.importRaw = null;
+    try {
+      this.importRaw = platform().prefGet(this.pendingImportKey);
+      if (!this.importRaw) return;
+      const draft = JSON.parse(this.importRaw) as PendingImport;
+      if (!Array.isArray(draft?.rows) || !draft.rows.length || draft.rows.some(r => !r || typeof r !== "object")) return;
+      if (draft.drafts != null && (!Array.isArray(draft.drafts) || draft.drafts.some(d => !d || typeof d !== "object"))) return;
+      if (draft.archiveCreatedAt && draft.archiveCreatedAt !== this.folder.createdAt) return;
+      if (draft.deviceID && draft.deviceID !== this.deviceID) return;
+      this.pendingImport = this.normalizeImport(draft);
+    } catch { /* 无法读取时不改动本机原文 */ }
+  }
+
+  async loadPendingImport() { this.readPendingImport(); this.emit(); }
+
+  /** Electron 可能吞掉本机偏好写入错误。读回一致才认为剩余行已保存。 */
+  private persistImport(draft: PendingImport | null): boolean {
+    const p = platform(), key = this.pendingImportKey;
+    const previous = this.importRaw;
+    const text = draft && JSON.stringify(draft);
+    try {
+      p.prefSet(key, text);
+      if (p.prefGet(key) !== text) return false;
+      this.importRaw = text;
+      return true;
+    } catch {
+      // 写入后才报错时，只撤回本次写入，保留其他窗口的新草稿。
+      try { if (p.prefGet(key) === text) p.prefSet(key, previous); } catch { /* 保留内存草稿 */ }
+      return false;
     }
+  }
+
+  savePendingImport(draft: PendingImport | null) {
+    if (draft?.archiveCreatedAt && draft.archiveCreatedAt !== this.folder.createdAt) return false;
+    if (draft?.deviceID && draft.deviceID !== this.deviceID) return false;
+    this.pendingImport = draft?.rows.length ? this.normalizeImport(structuredClone(draft), this.pendingImport) : null;
+    this.importInMemory = !this.persistImport(this.pendingImport);
     this.emit();
+    return !this.importInMemory;
   }
 
   discardPendingImport() {
-    const draft = this.pendingImport;
+    const draft = this.pendingImport, session = this.filingSession;
     if (!draft) return;
-    this.savePendingImport(null);
-    this.showToast("已放弃上次的导入，原文件没有改动。", () => this.savePendingImport(draft));
+    if (!this.savePendingImport(null)) {
+      this.pendingImport = draft;
+      this.setError("未能清除本机导入草稿，请检查本机存储后重试。");
+      return;
+    }
+    this.showToast("已放弃上次的导入，原文件没有改动。", () => {
+      if (!this.pendingImport && session === this.filingSession) this.savePendingImport(draft);
+    });
   }
 
   /** 把多次 commit 合成一步撤销。返回撤销编号。 */
@@ -864,6 +926,7 @@ export class Store {
   resetFilingSession(replaced = false) {
     this._filingSession = uuid();
     this.filingDrafts.reset(replaced);
+    if (replaced) this.savePendingImport(null);
   }
 
   resolveFilingTarget(request: FilingTargetRequest): FilingTargetResult {
@@ -2522,70 +2585,160 @@ export class Store {
 
   static insertingVersion(doc: Document, docs: Document[], keepBoth = false): Document[] {
     const result = docs.map((d) => ({ ...d }));
+    Store.appendVersion(result, doc, keepBoth);
+    return result;
+  }
+
+  /** 调用方先复制一次文档列表，避免同一批每一行都复制整个档案。 */
+  private static appendVersion(result: Document[], doc: Document, keepBoth = false) {
     const n = { ...doc };
-    if (keepBoth) return [...result, n];
+    if (keepBoth) { result.push(n); return; }
     const current = result.filter((d) => sameRef(d.owner, n.owner) && d.typeID === n.typeID && !d.supersededBy);
     const newer = n.issueDate ? current.filter((d) => d.issueDate && d.issueDate > n.issueDate!) : [];
     if (newer.length) {
       n.supersededBy = newer.reduce((m, d) => ((d.issueDate ?? d.addedOn) > (m.issueDate ?? m.addedOn) ? d : m)).id;
     } else {
-      for (const d of result) if (sameRef(d.owner, n.owner) && d.typeID === n.typeID && !d.supersededBy) d.supersededBy = n.id;
+      for (const d of current) d.supersededBy = n.id;
     }
-    return [...result, n];
+    result.push(n);
   }
 
-  /** 把一批文件复制进数据文件夹并一次写入记录；失败时删除这次复制的文件。 */
+  /** 不让排队中的写入和草稿保存跨越归档边界。回滚失败时保留材料，供人工恢复。 */
+  private saveArchive(patch: Partial<Pick<Data, "documents" | "companies" | "groups" | "inbox" | "requests">>,
+    current: () => boolean, review?: ReviewedImport) {
+    const folder = this.folder;
+    const writes = Object.entries(patch);
+    const refreshDates = async () => {
+      // 回滚也会改变文件时间，复核后允许按原预览重试。
+      for (const [name] of writes) {
+        try { this.lastLoaded[name] = await folder.modificationDate(name); }
+        catch { delete this.lastLoaded[name]; }
+      }
+    };
+    return this.enqueueWrite(async () => {
+      if (!current()) throw new ImportCommitError("conflict");
+      if (review) {
+        const dates = await folder.modificationDates();
+        const required = ["companies", "people", "groups", "documents", "inbox", "appointments", "requests", "templates", "trash"];
+        if (required.some(k => dates[k] !== this.lastLoaded[k]) || !(await folder.matchesLoadedArchive())) {
+          throw new ImportCommitError("externalChange");
+        }
+      }
+      const validate = () => {
+        if (!current()) throw new ImportCommitError("conflict");
+        if (review) {
+          let raw;
+          try { raw = platform().prefGet(this.pendingImportKey); }
+          catch { throw new ImportCommitError("draftSaveFailed"); }
+          if (raw !== this.importRaw) throw new ImportCommitError("conflict");
+        }
+      };
+      validate();
+      // 旧向导的草稿没有预留文档 ID。先写回标识，重启后才能认出已经落盘的文档。
+      if (review && (this.importInMemory || JSON.stringify(this.pendingImport) !== this.importRaw)) {
+        if (!this.persistImport(this.pendingImport)) throw new ImportCommitError("draftSaveFailed");
+        this.importInMemory = false;
+      }
+      try {
+        await folder.saveCollections(writes, () => {
+          validate();
+          if (review) {
+            // 本机草稿更新失败也要撤回整组 JSON，避免重启后再次提交同一批。
+            if (!this.persistImport(review.remaining)) throw new ImportCommitError("draftSaveFailed");
+            this.pendingImport = review.remaining;
+            // 旧快照若能删掉刚引用的主体、文件类型或任职，归档记录就会失去归属。
+            const protectedParts = new Set<Part>(["companies", "people", "library", "appointments"]);
+            this.undoStack = this.undoStack.filter(e => !e.parts.some(part => part in patch || protectedParts.has(part)));
+            this.redoStack = [];
+          }
+          this.data = { ...this.data, ...patch };
+        });
+      } catch (e) {
+        if (e instanceof CollectionSaveError && e.rollbackFailures.length) {
+          this.requireArchiveRecovery("归档未能完整回滚，已暂停保存。请检查原件、数据文件夹和快照。");
+          throw e;
+        }
+        if (!(e instanceof CollectionSaveError)) throw e;
+        await refreshDates();
+        throw e.cause instanceof ImportCommitError ? e.cause : e;
+      }
+      await refreshDates();
+    });
+  }
+
+  /** 把一批文件复制进数据文件夹并一次写入记录；失败时只删除这次复制的文件。 */
   async archiveBatch(reqs: ArchiveRequest[], newCompanies: Company[] = [], options: ArchiveBatchOptions = {}): Promise<Document[]> {
     if (this.loadFailed || this.isLoading || this.isImporting) throw unavailableError();
     if (!reqs.length) return [];
-    this.isImporting = true; this.emit();
+    const { review } = options;
+    const before = this.data, folder = this.folder, session = this.filingSession;
+    const current = (deep = true) => this.folder === folder && this.filingSession === session && this.data === before &&
+      !this.loadFailed && !this.isLoading && (!review || (!this.unsaved.size && review.current(deep)));
+    const created: string[] = [];
     const p = platform();
+    let committed = false;
+    this.isImporting = true; this.emit();
     try {
-      const proposed = [...this.data.companies, ...newCompanies.filter((n) => !this.data.companies.some((c) => c.id === n.id))];
-      const cName = new Map(proposed.map((c) => [c.id, c.name]));
-      const pName = new Map(this.data.people.map((x) => [x.id, x.name]));
+      const proposed = newCompanies.length
+        ? [...before.companies, ...newCompanies.filter(n => !before.companies.some(c => c.id === n.id))]
+        : before.companies;
+      const cName = new Map(proposed.map(c => [c.id, c.name]));
+      const pName = new Map(before.people.map(x => [x.id, x.name]));
       for (const r of reqs) {
         const t = this.docType(r.typeID);
         const owner = r.owner.kind === "company" ? cName.get(r.owner.id) : pName.get(r.owner.id);
         if (!t || t.owner !== r.owner.kind || !owner) throw invalidTargetError();
       }
+      if (review) {
+        if (!current()) throw new ImportCommitError("conflict");
+        if (!(await folder.matchesLoadedArchive())) throw new ImportCommitError("externalChange");
+        if (!current()) throw new ImportCommitError("conflict");
+        await this.createSnapshot(`导入 ${reqs.length} 份文件前`);
+      }
       const copies: Document[] = [];
-      const keepBoth = new Set<string>();
-      try {
-        for (const r of reqs) {
-          const ownerName = (r.owner.kind === "company" ? cName.get(r.owner.id) : pName.get(r.owner.id))!;
-          const path = await this.folder.archive(r.path, ownerName, r.owner, this.docType(r.typeID)!.name, r.issued);
-          const doc: Document = {
-            id: uuid(), typeID: r.typeID, owner: r.owner, issueDate: r.issued, expiryDate: r.expiry, form: r.form ?? "扫描件",
-            filePath: path, originalFileName: r.originalFileName ?? (r.source ?? r.path).split(/[\\/]/).pop() ?? "", needsUpdate: false, addedOn: this.today, notes: r.note ?? "",
-            sourcePath: r.source, links: r.links?.length ? r.links : undefined,
-            sha256: r.sha256 ?? await sha256File(this.folder.abs(path)).catch(() => undefined),
-          };
-          if (r.keepBoth) keepBoth.add(doc.id);
-          copies.push(doc);
-        }
-      } catch (e) {
-        for (const d of copies) { try { await p.removeFile(this.folder.abs(d.filePath)); } catch { /* 忽略 */ } }
-        throw e;
-      }
-      const next = copies.reduce((acc, d) => Store.insertingVersion(d, acc, keepBoth.has(d.id)), this.data.documents);
-      const removeInboxIDs = new Set(options.removeInboxIDs ?? []);
-      const nextInbox = removeInboxIDs.size ? this.data.inbox.filter((item) => !removeInboxIDs.has(item.id)) : this.data.inbox;
-      try {
-        await this.persistCollections({
-          documents: next,
-          ...(newCompanies.length ? { companies: proposed } : {}),
-          ...(removeInboxIDs.size ? { inbox: nextInbox } : {}),
+      for (const [i, r] of reqs.entries()) {
+        if (!current(false)) throw new ImportCommitError("conflict");
+        const ownerName = (r.owner.kind === "company" ? cName.get(r.owner.id) : pName.get(r.owner.id))!;
+        const path = await folder.archive(r.path, ownerName, r.owner, this.docType(r.typeID)!.name, r.issued);
+        created.push(path);
+        const checksum = review ? await sha256File(folder.abs(path)) : r.sha256 ?? await sha256File(folder.abs(path)).catch(() => undefined);
+        if (review && checksum !== r.sha256) throw new ImportCommitError("sourceChanged");
+        copies.push({
+          id: review?.documentIDs[i] ?? uuid(), typeID: r.typeID, owner: r.owner, issueDate: r.issued, expiryDate: r.expiry, form: r.form ?? "扫描件",
+          filePath: path, originalFileName: r.originalFileName ?? (r.source ?? r.path).split(/[\\/]/).pop() ?? "", needsUpdate: false, addedOn: this.today, notes: r.note ?? "",
+          sourcePath: r.source, links: r.links?.length ? r.links : undefined, sha256: checksum,
         });
-      } catch (e) {
-        if (!(e instanceof CollectionSaveError && e.rollbackFailures.length)) {
-          for (const d of copies) { try { await p.removeFile(this.folder.abs(d.filePath)); } catch { /* 忽略 */ } }
-        }
-        throw e;
       }
-      this.data = { ...this.data, documents: next, companies: proposed, inbox: nextInbox };
+      if (!current()) throw new ImportCommitError("conflict");
+      const documents = before.documents.map(d => ({ ...d }));
+      for (const [i, doc] of copies.entries()) Store.appendVersion(documents, doc, reqs[i].keepBoth);
+      const remove = new Set(options.removeInboxIDs);
+      const patch: Partial<Data> = { documents };
+      if (newCompanies.length) patch.companies = proposed;
+      if (remove.size) patch.inbox = before.inbox.filter(item => !remove.has(item.id));
+      if (review) {
+        const related = produce(before, d => {
+          if (review.groupID && newCompanies.length) {
+            const group = d.groups.find(g => g.id === review.groupID);
+            if (!group) throw new ImportCommitError("conflict");
+            for (const c of newCompanies) if (!group.extraCompanyIDs.includes(c.id)) group.extraCompanyIDs.push(c.id);
+          }
+          this.closeRequests(d, copies);
+        });
+        if (related.groups !== before.groups) patch.groups = related.groups;
+        if (related.requests !== before.requests) patch.requests = related.requests;
+      }
+      await this.saveArchive(patch, current, review);
+      committed = true;
       this.afterChange();
-      return copies.map((c) => next.find((d) => d.id === c.id)!).filter(Boolean);
+      this.onSaved?.();
+      const byID = new Map(documents.map(d => [d.id, d]));
+      return copies.map(c => byID.get(c.id)!);
+    } catch (e) {
+      if (!committed && !(e instanceof CollectionSaveError && e.rollbackFailures.length)) {
+        for (const path of created) { try { await p.removeFile(folder.abs(path)); } catch { /* 只清理本批的副本 */ } }
+      }
+      throw e;
     } finally {
       this.isImporting = false; this.emit();
     }

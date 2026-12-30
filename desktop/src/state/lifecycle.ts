@@ -325,7 +325,11 @@ export function applyInboxChoiceToImport(s: Store, item: ImportItem, source?: In
   };
 }
 
-const comparablePath = (path: string) => platform().os === "windows" ? path.replace(/\\/g, "/").toLowerCase() : path;
+export function comparablePath(path: string) {
+  const os = platform().os;
+  if (os === "windows") return path.replaceAll("\\", "/").toLowerCase();
+  return os === "mac" ? path.normalize("NFC").toLowerCase() : path;
+}
 
 /** 导入向导会反复按路径查询待整理来源；建立一次索引，避免每行渲染和识别都扫描整个队列。 */
 export function inboxItemLookup(s: Store): (path: string) => InboxItem | undefined {
@@ -398,13 +402,10 @@ export async function processInbox(s: Store, ids: string[]): Promise<{ archived:
   }
   let archived: Document[] = [];
   if (reqs.length) {
-    archived = await s.archiveBatch(reqs);
-    const gone = new Set(used.map((i) => i.id));
-    const next = { inbox: s.data.inbox.filter((x) => !gone.has(x.id)) };
-    await s.persistCollections(next);
-    s.replace(next);
+    const folder = s.folder;
+    archived = await s.archiveBatch(reqs, [], { removeInboxIDs: used.map(i => i.id) });
     // 记录先可靠落盘，再删待整理副本；删除失败只留下无引用副本，不会造成坏记录。
-    for (const i of used) { try { await platform().removeFile(s.folder.abs(i.path)); } catch { /* 下次整理时仍可人工处理残留副本 */ } }
+    for (const i of used) { try { await platform().removeFile(folder.abs(i.path)); } catch { /* 下次整理时仍可人工处理残留副本 */ } }
   }
   const trashed = (await trashInbox(s, junk)).length;
   return { archived, trashed, skipped };

@@ -158,6 +158,25 @@
 
 这些测试使用真实 ZIP 和内存文件系统。回滚依赖运行中的进程，无法保证断电、强制退出或多个进程同时写入时自动恢复。仍需在真实 Windows 与 macOS 上复核文件系统行为、加密备份往返和同步盘冲突。
 
+## 第八批 · 按行归档导入草稿
+
+后端入口为 `src/state/importBatch.ts`。现有导入页仍用旧的整批流程。新流程由页面显式选行，未连接前端，也不修改共享档案格式。
+
+1. **保存**　进入导入时保留 `store.filingSession`。编辑后用 `store.savePendingImport(draft)` 保存。返回 `false` 时检查当前会话与本机存储，不能显示已保存。本机偏好按数据目录区分，核对设备与档案创建标记，导入路径和识别结果不进入共享草稿。旧草稿可读取。只剩未识别或排除的行也会保留。整包恢复失败并回到原档案时保留原导入草稿，成功替换或清空后移除。
+2. **预览**　调用 `await prepareImportBatch(store, { session })`。返回 `ready` 时按 `batchID` 和 `rows[].id` 对应原行。每行的 `state` 为 `ready`、`review` 或 `excluded`，`issues` 列出原因。类型和归属分别确认。对其余条件已满足的材料，读取源文件并计算内容摘要。其他结果为 `empty`、`unavailable`、`sessionMismatch`、`invalidScope` 或 `conflict`。修改后重新预览。
+3. **确认**　调用本次预览的 `await plan.confirm(rowIDs)`。仅接受非空且不重复的可提交行标识。按草稿顺序处理文件版本。创建快照，复制后复核摘要，将文件记录、选中行需要的新公司与品牌关联、待整理移除、补件收讫放进同一次保存，回读本机草稿后才报告成功。原件不动。
+4. **继续**　`saved` 返回 `archived: [{ rowID, documentID }]`、`createdCompanyIDs` 和余行数 `remaining`。从 `store.pendingImport` 重新读取剩余内容，同一新公司的余行已换成正式公司 ID。不要再清空草稿、回写旧表、调用 `closeRequests` 或重复添加品牌。最后一行提交后才自动清空。
+
+| 确认结果 | 页面处理 |
+|---|---|
+| `invalidSelection` | 选择为空、重复、未知或包含待核对行，整组选中项均未提交 |
+| `conflict`、`sessionMismatch`、`unavailable` | 编辑或会话已变，或档案正在处理其他任务。按当前会话复核 |
+| `sourceChanged`、`externalChange` | 原件内容或磁盘档案已变化，检查原件或同步结果，再重新预览 |
+| `saveFailed`、`draftSaveFailed` | 检查文件、数据目录或本机存储，排除问题后重试 |
+| `recoveryRequired` | 部分记录无法回滚。暂停保存，保留可能已被引用的副本，检查档案和快照 |
+
+文档 ID 在本机预留。重复确认、旧预览及已归档或已进废纸篓的文档不能重复提交。成功后清除可能覆盖本批记录或其引用的旧撤销步骤，暂未提供分批撤销。导入草稿使用原有本机偏好，未接入邮件正文的系统安全存储。快照与运行中回滚不能保证断电恢复或多进程并发写入安全。
+
 ## 联调与验证
 
 在 `desktop/` 运行下列检查，顺序执行以减少 PDF 测试的资源竞争。
@@ -168,10 +187,11 @@ npm test -- src/test/{workbench,workQueue,companyShortcuts,globalSearch,workspac
 npm test -- src/test/address{Change,Undo}.test.ts src/test/eventDeadlines.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/packet{Selection,Plan,Protection,Recovery,Output,History}.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/{backupLifecycle,backupMetadata,backupPlan,backupRollback,restoreNames,fullbackup,v561-backup-crossos}.test.ts --maxWorkers=2 --minWorkers=1
+npm test -- src/test/import{Review,Batch,Rollback,Safety}.test.ts src/test/inbox-intake.test.ts --maxWorkers=2 --minWorkers=1
 ./node_modules/.bin/tsc --noEmit
 npm test -- --maxWorkers=2 --minWorkers=1
 ```
 
 `src/test/fixtures/charter-5.6.1-v1.json` 是手工构造的精简虚构格式 1 备份内容。测试以 JSZip 在内存中组装，独立于当前导出器，验证旧回执、发送记录、自定义模板、改期、跟进、撤销及同日多次变更。另用内置模板和完整示例档案检查预检结果和只读约束。尚未验证真实档案迁移、系统通知投递和跨设备同步。
 
-已按 Claude 首轮交接报告调整业务接口。待联调项包括返回时恢复筛选与多选、统一准备文件包快捷键、联系补录和按变更 ID 撤销的页面接线、真实系统安全存储和双端同步验证。跨品牌合写与多件邮件格式仍需产品确认。交接时分别列明云端工作区分支与 SHA、远程分支与 SHA、推送状态、测试结果和未覆盖平台。
+已核对 Claude 第二轮交接报告。待联调项包括申报搜索、导航前进与后退时恢复日历视角、由界面注册准备文件包快捷键、联系补录和按变更 ID 撤销的页面接线、真实系统安全存储和双端同步验证。跨品牌合写与多件邮件格式仍需产品确认。交接时分别列明云端工作区分支与 SHA、远程分支与 SHA、推送状态、测试结果和未覆盖平台。

@@ -69,6 +69,9 @@ describe("整包恢复失败时回滚", () => {
 
   it("全部写完后首次读取公司数据失败，重新载入原档案后仍提示读档原因", async () => {
     const { p, s, paths, backup, checkRollback } = await setup();
+    const draft = JSON.stringify({ rows: [{ id: "unsorted", path: "/in/a.pdf", recognized: false, include: true }] });
+    p.prefSet("pendingImport:/A", draft);
+    await s.loadPendingImport();
     const read = p.readText.bind(p);
     let failed = false;
     vi.spyOn(p, "readText").mockImplementation(async path => {
@@ -81,6 +84,8 @@ describe("整包恢复失败时回滚", () => {
     await restoreBackup(s, backup);
     expect(failed).toBe(true);
     await checkRollback("模拟首次读档失败");
+    expect(s.pendingImport?.rows[0].id).toBe("unsorted");
+    expect(p.prefGet("pendingImport:/A")).toBe(draft);
   });
 
   it("快照之后有其他设备放入新文件，不覆盖也不把它当成本次新增内容移除", async () => {

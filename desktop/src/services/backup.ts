@@ -213,7 +213,7 @@ export async function restoreBackup(s: Store, b: OpenedBackup) {
     } catch (e) {
       const cause = e instanceof Error ? e.message : String(e);
       const failures = await writer.rollback();
-      if (!failures) await s.load(true);
+      if (!failures) await s.load("rollback");
       if (failures || s.loadFailed) {
         const why = failures ? `${failures} 个文件未能回滚` : "无法重新载入原档案";
         s.requireArchiveRecovery(`恢复没有完成：${cause}。${why}，已暂停保存。请检查数据文件夹和“恢复备份前”的快照。`);

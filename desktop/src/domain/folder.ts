@@ -23,6 +23,8 @@ export class CollectionSaveError extends Error {
 
 export class FolderStore {
   constructor(public root: string) {}
+  /** 与目录共同识别本机导入草稿对应的档案。 */
+  createdAt?: string;
   private get p() { return platform(); }
   get dataDir() { return this.p.join(this.root, "data"); }
   get filesDir() { return this.p.join(this.root, "files"); }
@@ -43,7 +45,9 @@ export class FolderStore {
   async prepare() {
     for (const d of [this.root, this.dataDir, this.filesDir, this.packetsDir]) await this.p.mkdirs(d);
     if (!(await this.p.stat(this.markerFile)).exists) {
-      await this.p.writeText(this.markerFile, toJSON({ app: "Charter", format: FORMAT_VERSION, createdAt: new Date().toISOString() }));
+      const createdAt = new Date().toISOString();
+      await this.p.writeText(this.markerFile, toJSON({ app: "Charter", format: FORMAT_VERSION, createdAt }));
+      this.createdAt = createdAt;
     }
   }
 
@@ -52,7 +56,17 @@ export class FolderStore {
     if (!(await this.p.stat(this.markerFile)).exists) return null;
     const m = JSON.parse(await this.p.readText(this.markerFile));
     if (typeof m.format === "number" && m.format > FORMAT_VERSION) throw new Error("这个数据文件夹由更新版本的 Charter 创建，请先升级 Charter。");
+    this.createdAt = typeof m.createdAt === "string" ? m.createdAt : undefined;
     return m.format ?? FORMAT_VERSION;
+  }
+
+  /** 写入前复核最初载入的标记，不把外部替换后的标记设为当前档案。 */
+  async matchesLoadedArchive(): Promise<boolean> {
+    try {
+      const marker = JSON.parse(await this.p.readText(this.markerFile));
+      return marker.app === "Charter" && (marker.format ?? FORMAT_VERSION) === FORMAT_VERSION &&
+        marker.createdAt === this.createdAt;
+    } catch { return false; }
   }
 
   async load<T>(name: string): Promise<T | null> {
