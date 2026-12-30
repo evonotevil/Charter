@@ -2,11 +2,11 @@
 // 三步分开：复制只写剪贴板；“我已发出”才记联系、开始算跟进日；完成申报是另一个动作。
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as D from "../domain/day";
-import { latinPad } from "../domain/models";
+import { contactsOf, latinPad } from "../domain/models";
 import { platform } from "../platform/platform";
 import { useApp } from "../state/hooks";
 import { Icon } from "../ui/Icon";
-import { Button, Modal, Note, Pill, Segmented, SelectField, SheetScaffold, TextField, shortcutLabel } from "../ui/kit";
+import { Button, DateField, Modal, Note, Pill, Segmented, SelectField, SheetScaffold, TextField, shortcutLabel } from "../ui/kit";
 import { type Channel, type Draft, type DraftSource, type DraftState, type Purpose, type StorageStatus, changeText, pastDrafts, portsOf, sayUndo } from "./v6ports";
 import "./v6.css";
 
@@ -14,8 +14,8 @@ import "./v6.css";
 const diskText: Record<StorageStatus, string> = { saved: "已保存在这台电脑", saving: "正在保存…", memoryOnly: "退出后不保留", saveFailed: "没存上", readFailed: "退出后不保留" };
 type CopyMark = "" | "copied" | "failed" | "previous" | "empty";
 
-export function DraftEditor({ keys, purpose, onRecorded, rows = 8, autoFocus }: {
-  keys: readonly string[]; purpose: Purpose; onRecorded?: () => void; rows?: number; autoFocus?: boolean;
+export function DraftEditor({ keys, purpose, onRecorded, onUnsaved, rows = 8, autoFocus }: {
+  keys: readonly string[]; purpose: Purpose; onRecorded?: () => void; onUnsaved?: () => void; rows?: number; autoFocus?: boolean;
 }) {
   const { store, router } = useApp();
   const ports = portsOf(store), session = ports.session, loading = store.isLoading || store.loadFailed;
@@ -32,7 +32,14 @@ export function DraftEditor({ keys, purpose, onRecorded, rows = 8, autoFocus }: 
   const [busy, setBusy] = useState(false);
   const [disk, setDisk] = useState<StorageStatus>("saving");
   const [unsaved, setUnsaved] = useState(false);
+  const [when, setWhen] = useState<D.Day | undefined>(); // 补记：不填就是今天、默认对接人
+  const [whom, setWhom] = useState<string | undefined>();
+  const [detail, setDetail] = useState(false);
+  const [dateOk, setDateOk] = useState(true);
+  const [wrong, setWrong] = useState<"" | "date" | "contact">("");
   const held = useRef<Draft | null>(null); // 当前草稿的最新版本
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (detail) panel.current?.scrollIntoView({ block: "nearest" }); }, [detail, wrong]);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -44,6 +51,7 @@ export function DraftEditor({ keys, purpose, onRecorded, rows = 8, autoFocus }: 
     if (alive.current && r.kind !== "sessionMismatch" && r.kind !== "unavailable" && r.kind !== "conflict") setDisk(r.kind);
   };
   useEffect(() => {
+    setWhen(undefined); setWhom(undefined); setDetail(false); setDateOk(true); setWrong("");
     if (loading) { setState({ kind: "unavailable" }); return; } // 读完再打开；写过的草稿由业务层接回新会话
     setMark("");
     const s = accept(ports.drafts.open(request()));
@@ -87,6 +95,7 @@ export function DraftEditor({ keys, purpose, onRecorded, rows = 8, autoFocus }: 
     setMark(""); store.showToast("这封草稿已丢弃。", () => { if (alive.current) edit(before); else { const d = ports.drafts.open(request()); if ("draft" in d && d.draft) ports.drafts.save(d.draft, before); } });
   };
   const ready = state?.kind === "ready";
+  const party = store.party(held.current?.source.recipient.partyID), contacts = party ? contactsOf(party) : [];
   const copy = async () => {
     const h = held.current; if (!h || busy || !ready) return;
     setBusy(true);
@@ -97,21 +106,23 @@ export function DraftEditor({ keys, purpose, onRecorded, rows = 8, autoFocus }: 
   };
   const record = async () => {
     const h = held.current; if (!h || busy || !ready) return;
-    setBusy(true);
+    if (!dateOk) { setWrong("date"); return; }
+    setBusy(true); setWrong("");
     try {
-      const r = await ports.confirm(h);
+      const r = await ports.confirm(h, { ...(when && { contactedOn: when }), ...(whom && { contactID: whom }) });
+      if (r.kind === "invalid") { setWrong(r.reason); setDetail(true); return; } // 草稿和填好的内容都留着
       if (r.kind === "recorded" || r.kind === "saveFailed") {
         if (!h.edited) { ports.drafts.discard(h); held.current = null; } // 写过的留作“上次写的”，撤销时也原样回来
-        if (r.kind === "saveFailed") { setUnsaved(true); return; }
+        if (r.kind === "saveFailed") { setUnsaved(true); onUnsaved?.(); return; }
         const o = store.openObligations.find((x) => keys.includes(x.key)), f = o && ports.followUp(o);
-        const who = h.source.recipient.contactName || h.source.recipient.partyName;
-        store.showToast(`已记录联系${latinPad(who)}${keys.length > 1 ? `，${keys.length} 件` : ""}。${f ? `${D.short(f.due)}提醒跟进。` : ""}`, () => sayUndo(store, r.undo(), (k) => router.openDue(k)));
+        const who = contacts.find((c) => c.id === whom)?.name || h.source.recipient.contactName || h.source.recipient.partyName;
+        store.showToast(`已记录${when && when !== store.today ? D.short(when) : ""}联系${latinPad(who)}${keys.length > 1 ? `，${keys.length} 件` : ""}。${f ? `${D.short(f.due)}提醒跟进。` : ""}`, () => sayUndo(store, r.undo(), (k) => router.openDue(k)));
         onRecorded?.();
       } else setState(r as DraftState);
     } finally { setBusy(false); }
   };
 
-  if (unsaved) return <Note tone="warn" action={<Button size="small" onClick={() => void store.retrySave().then(() => { if (!store.loadFailed) { setUnsaved(false); onRecorded?.(); } })}>重试保存</Button>}>联系已记下，但还没存进档案。请重试保存，不要再记一次。</Note>;
+  if (unsaved) return <SaveAgain onSaved={() => { setUnsaved(false); onRecorded?.(); }} />;
   if (!state) return null;
   if (state.kind === "unavailable") return <Note>正在读取档案，读完可以继续写。</Note>;
   if (state.kind === "blocked") {
@@ -121,7 +132,7 @@ export function DraftEditor({ keys, purpose, onRecorded, rows = 8, autoFocus }: 
   }
   const lost = state.kind === "conflict" || state.kind === "sessionMismatch";
   const to = held.current?.source.recipient, edited = !!held.current?.edited;
-  const status = lost ? null : mark === "copied" ? "已复制，发出后点右边" : mark === "previous" ? "复制的是改动前的，请再复制一次"
+  const status = lost ? null : wrong ? (wrong === "date" ? "日期要在今天或之前" : "对接人对不上这家中介，请重选或去核对") : mark === "copied" ? "已复制，发出后点右边" : mark === "previous" ? "复制的是改动前的，请再复制一次"
     : mark === "empty" ? "正文是空的，没有复制。" : edited ? diskText[disk] : "还没改过";
   return (
     <div className="col gap8 v6-draft" onKeyDown={(e) => {
@@ -139,14 +150,29 @@ export function DraftEditor({ keys, purpose, onRecorded, rows = 8, autoFocus }: 
       {!lost && edited && disk === "saveFailed" && <Note tone="warn" action={<Button size="small" onClick={() => void flush(true)}>再存一次</Button>}>没能存到这台电脑。内容还在，退出 Charter 前请先复制或再存一次。</Note>}
       {!lost && edited && disk === "readFailed" && <Note tone="warn">这台电脑上之前的草稿读不出来，没有覆盖它。现在写的内容退出 Charter 后不保留，请先复制。</Note>}
       <TextField multiline rows={rows} ariaLabel={channel === "email" ? "邮件正文" : "消息正文"} value={text} onChange={edit} autoFocus={autoFocus} />
+      {detail && <div className="col gap8 v6-when" ref={panel}>
+        <div className="row gap8 wrap"><span className="v4-label">哪天联系的</span><DateField ariaLabel="实际联系日期" value={when ?? store.today} allowsClear={false} minWidth={132} onValidity={setDateOk} onChange={(d) => { setWhen(d); setWrong(""); }} /></div>
+        {contacts.length > 1 && <div className="row gap8 wrap"><span className="v4-label">联系了谁</span><SelectField<string> ariaLabel="实际联系的人" minWidth={132} value={whom ?? contacts[0].id} options={contacts.map((c) => [c.id, c.name || c.email] as [string, string])} onChange={(v) => { setWhom(v); setWrong(""); }} /></div>}
+      </div>}
       <div className="row gap8 v6-draft-foot">
-        <span className={`t-meta grow u-min-width-0 ${mark === "copied" ? "green-text" : mark === "previous" || mark === "empty" ? "amber-text" : "muted"}`} role="status">{status}</span>
+        <span className={`t-meta grow u-min-width-0 ${wrong ? "red-text" : mark === "copied" ? "green-text" : mark === "previous" || mark === "empty" ? "amber-text" : "muted"}`} role="status">{status}</span>
         {edited && !lost && !mark && <button type="button" className="icon-btn" aria-label="丢弃草稿" title="丢弃草稿，回到模板" onClick={startOver}><Icon name="trash" size={14} /></button>}
+        <button type="button" className="icon-btn" aria-expanded={detail} disabled={!ready || busy} aria-label="不是今天联系的" title={contacts.length > 1 ? "补记：改联系日期或对接人" : "补记：改联系日期"} onClick={() => { if (detail) { setWhen(undefined); setWhom(undefined); setDateOk(true); setWrong(""); } setDetail(!detail); }}><Icon name="calendar.badge.clock" size={14} /></button>
         <Button size="small" icon="doc.on.doc" disabled={!ready || busy} kind={mark === "copied" ? "quiet" : "secondary"} title={`复制（${shortcutLabel("↩")}）`} onClick={() => void copy()}>{mark === "copied" ? "再复制一次" : "复制"}</Button>
         <Button size="small" icon="paperplane" disabled={!ready || busy} kind={mark === "copied" ? "primary" : "secondary"} title={`记录已联系，开始算跟进日（${shortcutLabel("↩", true)}）`} onClick={() => void record()}>我已发出</Button>
       </div>
     </div>
   );
+}
+
+/** 联系已在内存里记下、但没写进档案。只能重试保存，不能再记一次；同一份档案确实写进去了才收起。 */
+export function SaveAgain({ onSaved }: { onSaved: () => void }) {
+  const { store } = useApp(), ports = portsOf(store), [busy, setBusy] = useState(false);
+  const retry = async () => {
+    const s = ports.session; setBusy(true);
+    try { await store.retrySave(); if (s === ports.session && !store.loadFailed && !store.unsaved.has("records")) onSaved(); } finally { setBusy(false); }
+  };
+  return <Note tone="warn" action={<Button size="small" disabled={busy} onClick={() => void retry()}>重试保存</Button>}>联系已记下，但还没存进档案。请重试保存，不要再记一次。</Note>;
 }
 
 /** 上次发出的内容：可以再看、复制，也可以删掉。 */

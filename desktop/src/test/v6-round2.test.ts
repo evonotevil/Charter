@@ -1,6 +1,7 @@
 // 6.0 Round 2：适配层、工作台、搜索和本机视角。对模拟实现和 v6/backend 的真实接口都应通过。
 import { beforeEach, describe, expect, it } from "vitest";
 import * as D from "../domain/day";
+import { contactsOf } from "../domain/models";
 import { MemoryPlatform } from "../platform/memory";
 import { platform, setPlatform } from "../platform/platform";
 import { pastDrafts, portsOf, sayUndo, unfinished, type FilingFilters, type WorkQueue } from "../screens/v6ports";
@@ -43,6 +44,16 @@ describe("草稿与联系", () => {
     const { p, d } = start(); p.drafts.save(d, "甲的内容");
     const b = p.drafts.open({ session: p.session, keys: [pending()[1].key], purpose: "handoff", channel: "email" });
     expect(b.kind === "ready" && b.draft.text).not.toContain("甲的内容");
+  });
+  it("补记昨天的联系：按实际日期算跟进；未来日期和别家的人都不收，草稿不动", async () => {
+    const { p, o, d } = start(), now = () => s.openObligations.find((x) => x.key === o.key)!, party = s.responsibleParty(o)!;
+    const other = s.data.parties.find((x) => x.id !== party.id && contactsOf(x).length)!;
+    expect(await p.confirm(d, { contactedOn: D.addDays(s.today, 1) })).toEqual({ kind: "invalid", reason: "date" });
+    expect(await p.confirm(d, { contactID: contactsOf(other)[0].id })).toEqual({ kind: "invalid", reason: "contact" });
+    expect(p.followUp(now())).toBeUndefined(); expect(p.drafts.validate(d).kind).toBe("ready");
+    const day = D.addDays(s.today, -1), r = await p.confirm(d, { contactedOn: day, contactID: contactsOf(party)[0].id });
+    expect(r.kind).toBe("recorded"); expect(p.followUp(now())?.since).toBe(day);
+    if (r.kind === "recorded") expect(r.undo().kind).toBe("undone"); expect(p.followUp(now())).toBeUndefined();
   });
   it("发出后留作上次写的，不再列为没写完；撤销后回到没写完", async () => {
     const { p, o, d } = start(), e = p.drafts.save(d, "手写"); if (e.kind !== "ready") throw new Error(e.kind);
@@ -116,6 +127,7 @@ describe("搜索", () => {
     expect(searchAll(s, c.registrationNumber, "company")[0].hits[0].id).toBe(`company:${c.id}`);
     expect(kinds("遠瀾")).toContain("company"); expect(searchAll(s, "远澜控股 申报表", "filing")[0].hits.length).toBeGreaterThan(0); expect(kinds("明德")).toContain("party");
   });
+  it("给了品牌时申报也只在品牌内找", () => { const g = s.data.groups[0], ids = s.companyIDsForFilter(g.id)!; for (const x of searchSections(s, portsOf(s), "年", "filing", g.id)[0]?.hits ?? []) expect(x.kind === "filing" && ids.has(x.o.company.id)).toBe(true); });
   it("空词不返回，限定范围只返回那一类", () => { expect(searchAll(s, "  ", "all")).toEqual([]); expect(searchAll(s, "远澜", "company").every((x) => x.scope === "company")).toBe(true); });
 });
 

@@ -50,6 +50,8 @@
 .v6-early { align-self: flex-start; }
 /* 矮窗口里把高度留给正文下面的复制和记录 */
 @media (max-height: 800px) { .due-detail-scroll .v6-draft .field { height: 132px; } .v6-facts { gap: 6px 12px; } }
+.v6-when { padding: 10px 12px; border-radius: var(--r-control); background: var(--surface-sunken); scroll-margin-bottom: 64px; }
+.v6-when .v4-label { min-width: 72px; }
 .v6-past { padding: 12px; border-radius: var(--r-control); background: var(--surface-sunken); }
 .v6-past > p { white-space: pre-wrap; line-height: 1.6; max-height: 200px; overflow: auto; user-select: text; }
 .v6-draft-foot { min-height: 34px; }

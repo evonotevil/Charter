@@ -1,4 +1,4 @@
-// 6.0 界面与业务层之间的唯一接口。类型与 v6/backend@3e6a489 一致，页面只认这里的形状。
+// 6.0 界面与业务层之间的唯一接口。类型与 v6/backend@bc6512a 一致，页面只认这里的形状。
 // 合入后端后走 livePorts；v6/frontend 单独开发时走 v6mock.ts，联调完成后整份删除。
 import type * as D from "../domain/day";
 import type { Obligation } from "../domain/engine";
@@ -41,7 +41,9 @@ export type DraftState =
 export type StorageStatus = "saved" | "saving" | "memoryOnly" | "saveFailed" | "readFailed";
 export type CopyResult = Exclude<DraftState, { kind: "ready" }> | { kind: "emptyText" | "copyFailed" | "copiedPrevious" | "copied" };
 export type UndoResult = { kind: "undone" | "stale" } | { kind: "conflict"; keys: string[] };
-export type ConfirmResult = Exclude<DraftState, { kind: "ready" }> | { kind: "saveFailed" | "recorded"; undo: () => UndoResult };
+/** 都可省略：默认今天、默认对接人。只影响这次联系记录，不改正文和收件人。 */
+export interface Confirmation { contactedOn?: D.Day; contactID?: string }
+export type ConfirmResult = Exclude<DraftState, { kind: "ready" }> | { kind: "invalid"; reason: "date" | "contact" } | { kind: "saveFailed" | "recorded"; undo: () => UndoResult };
 export interface FollowUp { since: D.Day; days: number; due: D.Day; needsFollowUp: boolean }
 export interface DraftBox {
   open(r: DraftRequest): DraftState;
@@ -81,7 +83,7 @@ export interface Ports {
   session: string;
   drafts: DraftBox;
   group(keys: readonly string[]): Grouped;
-  confirm(h: DraftHandle): Promise<ConfirmResult>;
+  confirm(h: DraftHandle, options?: Confirmation): Promise<ConfirmResult>;
   followUp(o: Obligation): FollowUp | undefined;
   resolve(key: string, filters: FilingFilters): FilingTarget;
   queue(group: string | null): WorkQueue | ScopeError;
@@ -114,7 +116,7 @@ interface LiveModules {
 }
 interface LiveStore {
   filingSession: string; filingDrafts: DraftBox;
-  confirmFilingContact(h: DraftHandle): Promise<ConfirmResult>;
+  confirmFilingContact(h: DraftHandle, options?: Confirmation): Promise<ConfirmResult>;
   filingFollowUp(o: Obligation): FollowUp | undefined;
   resolveFilingTarget(r: { session: string; key: string; filters: FilingFilters }): FilingTarget;
 }
@@ -130,7 +132,7 @@ function livePorts(store: Store, s: LiveStore, m: LiveModules): Ports {
   const req = (group: string | null) => ({ session: s.filingSession, group });
   return {
     live: true, get session() { return s.filingSession; }, get drafts() { return s.filingDrafts; },
-    group: (keys) => m.groupFilingContacts(store, keys), confirm: (h) => s.confirmFilingContact(h), followUp: (o) => s.filingFollowUp(o),
+    group: (keys) => m.groupFilingContacts(store, keys), confirm: (h, options) => s.confirmFilingContact(h, options), followUp: (o) => s.filingFollowUp(o),
     resolve: (key, filters) => s.resolveFilingTarget({ session: s.filingSession, key, filters }),
     queue: (g) => m.getWorkQueue(store, req(g)), setCollapsed: (c) => void m.setWorkQueueCollapsed(store, s.filingSession, c),
     editedDrafts: (g) => { const w = m.getWorkbench(store, req(g)); return w.kind === "ready" ? w.drafts : []; },

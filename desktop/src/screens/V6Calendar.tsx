@@ -9,7 +9,7 @@ import { Icon } from "../ui/Icon";
 import { ActionMenu, Button, Card, DateField, Note, PageHeader, Pill, SelectField, badgeText, divider, hasActiveModal, header, item, useNarrow, useProgressive } from "../ui/kit";
 import { useStageFile } from "./common";
 import { FilingDeadlinePill, leftText } from "./InfoCard";
-import { BatchCompose, DraftEditor, PastDrafts } from "./V6Compose";
+import { BatchCompose, DraftEditor, PastDrafts, SaveAgain } from "./V6Compose";
 import { type FilingFilters, type FilingTarget, type Range, type UndoResult, portsOf, sayUndo, unfinished } from "./v6ports";
 import { viewMemory } from "./v6view";
 import "./due558.css";
@@ -218,7 +218,7 @@ function Detail({ o, onFinish }: { o: Obligation; onFinish: (o: Obligation, rece
     void stageFile({ owner, typeID: renewal, replaces: cur, form: cur?.form, onArchived: (d) => onFinish(o, d) }); };
   const siblings = party ? store.openForParty(party.id).filter((x) => x.key !== o.key && !ports.followUp(x) && D.daysBetween(store.today, x.due) <= 90) : [];
   // 等回复期间不摊开编辑器；已经动笔写了跟进的除外
-  const [early, setEarly] = useState(false);
+  const [early, setEarly] = useState(false), [unsaved, setUnsaved] = useState(false);
   const resting = !!u && !u.needsFollowUp && !early && !unfinished(ports, null).some((d) => d.purpose === "followUp" && d.keys.length === 1 && d.keys[0] === o.key);
   const [together, setTogether] = useState<string[] | null>(null);
   const sent = (o.record?.log ?? []).filter((e) => e.action === "sent").reverse();
@@ -231,14 +231,14 @@ function Detail({ o, onFinish }: { o: Obligation; onFinish: (o: Obligation, rece
       </div>
       <div className="due-detail-scroll">
         <div className="v6-facts">
-          <span className="v4-label">截止日期</span><span className="row gap4"><DateField value={o.due} onChange={(d) => d && store.confirmDue(o, d)} ariaLabel="申报截止日" allowsClear={false} minWidth={128} />
+          <span className="v4-label">截止日期</span><span className="row gap4"><DateField value={o.due} onChange={(d) => d && store.confirmDue(o, d)} ariaLabel="申报截止日" allowsClear={false} minWidth={140} />
             {o.record?.dateConfirmed ? <span className="t-meta muted">已确认</span> : <Button size="small" kind="quiet" title="按规则推算的日期，和中介核对后点这里" onClick={() => store.confirmDue(o)}>确认日期</Button>}</span>
           <span className="v4-label">找谁办</span><span className="col gap4 u-min-width-0"><SelectField<string> minWidth={0} ariaLabel="中介" placeholder="选择中介" value={party?.id ?? ""} options={store.data.parties.map((p) => [p.id, p.name] as [string, string])} onChange={(id) => { store.setObligationParty(o, id); }} />
             {contact && <button type="button" className="link t-meta u-text-align-left" title="复制邮箱" disabled={!contact.email} onClick={() => void platform().copyText(contact.email).then(() => store.showToast("邮箱已复制。"), () => store.setError("没能复制，请重试。"))}>{contact.name}{contact.email ? ` · ${contact.email}` : ""}</button>}</span>
           {u && <><span className="v4-label">联系</span><span className="col"><b>{D.short(u.since)}已联系{sent.length > 1 ? `，共 ${sent.length} 次` : ""}</b><span className={`t-meta ${u.needsFollowUp ? "amber-text" : "muted"}`}>{u.needsFollowUp ? `${u.days} 天没有回复，该跟进了` : `没有回复的话，${D.long(u.due)}跟进`}</span></span></>}
         </div>
         <div className="col gap10 due-sec">
-          {!resting ? <DraftEditor keys={[o.key]} purpose={u ? "followUp" : "handoff"} rows={7} /> : <Button size="small" kind="quiet" icon="paperplane" className="v6-early" onClick={() => setEarly(true)}>现在就跟进</Button>}
+          {unsaved ? <SaveAgain onSaved={() => setUnsaved(false)} /> : !resting ? <DraftEditor keys={[o.key]} purpose={u ? "followUp" : "handoff"} rows={7} onUnsaved={() => setUnsaved(true)} /> : <Button size="small" kind="quiet" icon="paperplane" className="v6-early" onClick={() => setEarly(true)}>现在就跟进</Button>}
           <PastDrafts obligationKey={o.key} />
           {!u && siblings.length > 0 && <button type="button" className="link nav t-meta u-text-align-left" onClick={() => setTogether([o.key, ...siblings.map((x) => x.key)])}>{party!.name} 90 天内还有 {siblings.length} 件没联系，一起写 ›</button>}
         </div>

@@ -18,7 +18,8 @@ export function searchSections(store: Store, ports: Ports, raw: string, scope: S
     if (s === "all" || (scope !== "all" && scope !== s)) continue;
     if (s === "filing") {
       const words = q.normalize("NFKC").split(/\s+/).filter(Boolean).map(searchForms);
-      const all = store.openObligations.filter((o) => { const f = [o.rule.name, o.rule.localName ?? "", o.company.name, ...o.company.aliases].filter(Boolean); return words.every((w) => matchesSearch(w, f)); }).sort((a, b) => a.due.localeCompare(b.due));
+      const inScope = store.companyIDsForFilter(group);
+      const all = store.openObligations.filter((o) => { if (inScope && !inScope.has(o.company.id)) return false; const f = [o.rule.name, o.rule.localName ?? "", o.company.name, ...o.company.aliases].filter(Boolean); return words.every((w) => matchesSearch(w, f)); }).sort((a, b) => a.due.localeCompare(b.due));
       if (all.length) out.push({ scope: s, total: all.length, hits: all.slice(0, limit).map((o) => ({ kind: "filing", id: `filing:${o.key}`, o, title: `${o.rule.name} · ${o.company.name}`, sub: `${D.long(o.due)}截止` })) });
       continue;
     }

@@ -1,4 +1,4 @@
-// 模拟业务层：只供 v6/frontend 单独开发，形状与 v6/backend@3e6a489 一致，规则从简。联调后整份删除，不要在这里补业务逻辑。
+// 模拟业务层：只供 v6/frontend 单独开发，形状与 v6/backend@bc6512a 一致，规则从简。联调后整份删除，不要在这里补业务逻辑。
 import * as D from "../domain/day";
 import { obligationDone, obligationStatus, type Obligation } from "../domain/engine";
 import { contactsOf, documentLabel, isActiveOn, isHandedOff, uuid } from "../domain/models";
@@ -104,12 +104,17 @@ export function mockPorts(store: Store): Ports {
   const readShortcuts = (): { pinned: string[]; recent: string[] } => { try { const v = JSON.parse(platform().prefGet(pref("companyShortcuts")) ?? "{}"); return { pinned: v.pinned ?? [], recent: v.recent ?? [] }; } catch { return { pinned: [], recent: [] }; } };
   return {
     live: false, get session() { return now(); }, drafts, group, followUp,
-    async confirm(h) {
+    async confirm(h, { contactedOn = store.today, contactID } = {}) {
       const e = found(h), st = e ? open(e) : ({ kind: "conflict" } as const);
       if (st.kind !== "ready") return st;
+      const party = store.party(st.draft.source.recipient.partyID), previous = new Map(h.keys.map((k) => [k, store.data.records.find((r) => r.key === k)?.handedOffOn]));
+      if (D.parseDay(contactedOn) !== contactedOn || contactedOn > store.today) return { kind: "invalid", reason: "date" };
+      if (contactID !== undefined && !(party && contactsOf(party).some((c) => c.id === contactID))) return { kind: "invalid", reason: "contact" };
       const before = new Map(h.keys.map((k) => [k, store.data.records.find((r) => r.key === k)]));
-      store.confirmSent(store.openObligations.filter((o) => h.keys.includes(o.key)), store.party(st.draft.source.recipient.partyID), h.channel === "email" ? "邮件" : "消息");
+      store.confirmSent(store.openObligations.filter((o) => h.keys.includes(o.key)), party, h.channel === "email" ? "邮件" : "消息");
       store.dismissToast();
+      // 补记早先的联系，不把本轮跟进往前推
+      if (contactedOn !== store.today) store.commit((d) => { for (const r of d.records) if (h.keys.includes(r.key)) { const p = previous.get(r.key); r.handedOffOn = p && p > contactedOn ? p : contactedOn; } });
       const pick = (k: string) => store.data.records.find((r) => r.key === k), after = new Map(h.keys.map((k) => [k, pick(k)]));
       const undo = (): UndoResult => {
         const keys = h.keys.filter((k) => pick(k) !== after.get(k));
@@ -117,7 +122,8 @@ export function mockPorts(store: Store): Ports {
         store.commit((d) => { d.records = d.records.filter((r) => !before.has(r.key)).concat([...before.values()].filter((r) => !!r) as typeof d.records); });
         return { kind: "undone" };
       };
-      return { kind: "recorded", undo };
+      await store.flushWrites();
+      return { kind: store.loadFailed || store.unsaved.has("records") ? "saveFailed" : "recorded", undo };
     },
     resolve(key, originalFilters) {
       if (store.isLoading || store.loadFailed) return { kind: "unavailable" };
