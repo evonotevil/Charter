@@ -27,8 +27,9 @@ import {
 import { platform, type CalendarSyncResult, type CloudKind } from "../platform/platform";
 import { sha256File } from "../services/hash";
 import { safeEntryName } from "../services/backup";
-import { previewAddressChange, type AddressChangeRequest, type AddressWrite, type AddressWriteResult } from "./addressChanges";
+import { previewAddressChange, undoAddressChange, type AddressChangeRequest, type UndoAddressChangeRequest, type AddressWrite, type AddressWriteResult } from "./addressChanges";
 import { filingFollowUp, lastConfirmedContact } from "../domain/filingFollowUp";
+import { resolveFilingConfirmation, type FilingConfirmation } from "../domain/filingConfirmation";
 import { FilingDrafts, type FilingDraftHandle } from "./filingDrafts";
 import { resolveFilingTarget, type FilingTargetRequest, type FilingTargetResult } from "../domain/filingTarget";
 import { roleByID } from "../domain/roles";
@@ -956,23 +957,32 @@ export class Store {
     this.showToast(`${what}，粘贴发给${latinPad(party.name)}后点“确认已发送”${os.length > 1 ? ` ${os.length} 件` : ""}。`, undo);
   }
 
-  private recordFilingContact(os: Obligation[], partyID?: string, channel?: string) {
+  private recordFilingContact(
+    os: Obligation[], partyID?: string, channel?: string, { contactedOn = this.today, contactID }: FilingConfirmation = {},
+  ) {
+    const at = D.nowStamp();
     return this.editFilingRecords(os, r => {
+      const previous = lastConfirmedContact(r);
       if (partyID) r.partyID = partyID;
-      r.status = "handedOff"; r.handedOffOn = this.today;
-      this.log(r, "sent", undefined, channel);
+      r.status = "handedOff";
+      // 补录按实际日期留痕，跟进仍从本轮最近一次联系起算。
+      r.handedOffOn = previous && previous > contactedOn ? previous : contactedOn;
+      r.log = [...(r.log ?? []), { action: "sent", at, contactedOn, contactID, partyID: r.partyID, channel }];
     });
   }
 
   /** 仅由用户明确确认联系后调用。校验和本批写入之间不让出执行权，防止重复提交。 */
-  async confirmFilingContact(handle: FilingDraftHandle) {
+  async confirmFilingContact(handle: FilingDraftHandle, options: FilingConfirmation = {}) {
     if (this.isImporting) return { kind: "unavailable" as const };
     const state = this.filingDrafts.validate(handle);
     if (state.kind !== "ready") return state;
     const { draft } = state;
+    const { partyID } = draft.source.recipient;
+    const confirmation = resolveFilingConfirmation(this.data.parties, partyID, this.today, options);
+    if (confirmation.kind === "invalid") return confirmation;
     const keys = new Set(draft.keys);
     const items = this.openObligations.filter(o => keys.has(o.key));
-    const revert = this.recordFilingContact(items, draft.source.recipient.partyID, draft.channel === "email" ? "邮件" : "消息");
+    const revert = this.recordFilingContact(items, partyID, draft.channel === "email" ? "邮件" : "消息", confirmation);
     const undo = () => revert({ silent: true });
     await this.flushWrites();
     if (draft.session !== this.filingSession) return { kind: "sessionMismatch" as const };
@@ -1661,6 +1671,10 @@ export class Store {
     return previewAddressChange(this, input, this.writeAddressChange);
   }
 
+  undoAddressChange(input: UndoAddressChangeRequest) {
+    return undoAddressChange(this, input, this.writeAddressChange);
+  }
+
   private writeAddressChange: AddressWrite = (session, prepare, evidenceID) => this.enqueueWrite(async (): Promise<AddressWriteResult> => {
     const available = () => !this.isLoading && !this.loadFailed && !this.isImporting && !this.unsaved.size;
     if (session !== this.filingSession) return { kind: "sessionMismatch" };
@@ -1668,6 +1682,7 @@ export class Store {
     const folder = this.folder, before = this.data, today = this.today;
     const current = () => available() && folder === this.folder && session === this.filingSession &&
       before === this.data && today === this.today;
+    let patch;
     try {
       if (evidenceID) {
         const doc = before.documents.find(d => d.id === evidenceID);
@@ -1675,13 +1690,12 @@ export class Store {
         const stat = await platform().stat(folder.abs(doc.filePath));
         if (!stat.exists || stat.isDir || stat.error) return { kind: "conflict" };
       }
+      patch = await prepare();
       const dates = await folder.modificationDates();
       if (["companies", "changes", "documents", "obligations", "templates"].some(k => dates[k] !== this.lastLoaded[k]))
         return { kind: "externalChange" };
     } catch { return { kind: "unavailable" }; }
-    if (!current()) return { kind: "conflict" };
-    const patch = prepare();
-    if (!patch) return { kind: "conflict" };
+    if (!current() || !patch) return { kind: "conflict" };
     const writes = Object.entries(patch);
     const conflict = new Error("变更保存期间档案已改变");
     let result: AddressWriteResult = { kind: "saved" };
@@ -1756,6 +1770,10 @@ export class Store {
         const x = d.companies.find((y) => y.id === ch.companyID); const rec = d.changes.find((y) => y.id === ch.id);
         if (!x || !rec || !ch.pending) continue;
         const { field, value } = ch.pending;
+        // 同一天可能补生效多笔预约，必须逐笔记下此刻的前值。
+        if (field === "registeredAddress" && rec.addressUndo?.version === 1) {
+          rec.addressUndo.applied = { on: this.today, before: x.registeredAddress };
+        }
         if (field === "name" && x.name !== value) { if (!x.formerNames.includes(x.name)) x.formerNames.push(x.name); x.name = String(value); }
         else if (field === "defaultPartyID") x.defaultPartyID = (value as string) || undefined;
         else (x as any)[field] = value;

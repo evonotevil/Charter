@@ -273,6 +273,9 @@ export const handoffActionLabel: Record<HandoffAction, string> = {
 export interface HandoffEntry {
   action: HandoffAction;
   at: Timestamp;
+  /** sent 的实际联系日，允许事后补录。at 始终为用户确认时刻。 */
+  contactedOn?: Day;
+  contactID?: string;
   partyID?: string;
   channel?: string;
   message?: string;
@@ -311,6 +314,17 @@ export const changeKindLabel: Record<ChangeKind, string> = {
   other: "其他",
 };
 
+/** 仅由确认注册地址预览时生成。旧变更缺少可靠前值，不能从展示摘要反推。 */
+export interface AddressUndo {
+  version: 1;
+  before: string;
+  after: string;
+  markedDocumentIDs: string[];
+  fingerprint: string;
+  /** 预约真正生效时的前值，可能与预约录入时不同。 */
+  applied?: { on: Day; before: string };
+}
+
 export interface ChangeRecord {
   id: string;
   companyID?: string;
@@ -333,6 +347,7 @@ export interface ChangeRecord {
   links?: { holdings: string[]; appointments: string[] };
   /** 未来生效的变更已经写入公司的日期。 */
   appliedOn?: Day;
+  addressUndo?: AddressUndo;
 }
 export type PendingField = "name" | "registeredAddress" | "fiscalYearEnd" | "status" | "defaultPartyID";
 

@@ -7,14 +7,18 @@ export function lastConfirmedContact(record?: ObligationRecord): D.Day | undefin
   if (!record || !isHandedOff(record.status)) return undefined;
   const day = record.handedOffOn;
   if (typeof day === "string" && D.parseDay(day) === day) return day;
-  // 兼容只有历史日志的档案，退回前的联系不计入新一轮。
+  // 仅有日志时，补录顺序不等于实际联系顺序。旧 sent 才从确认时刻推算联系日。
   const log = record.log ?? [];
+  let latest: D.Day | undefined;
   for (let i = log.length - 1; i >= 0; i--) {
     const entry = log[i];
     if (entry.action === "reverted") break;
-    if (entry.action === "sent" && Number.isFinite(Date.parse(entry.at))) return D.dayOfStamp(entry.at);
+    if (entry.action !== "sent") continue;
+    const actual = entry.contactedOn === undefined && Number.isFinite(Date.parse(entry.at))
+      ? D.dayOfStamp(entry.at) : entry.contactedOn;
+    if (typeof actual === "string" && D.parseDay(actual) === actual && (!latest || actual > latest)) latest = actual;
   }
-  return undefined;
+  return latest;
 }
 
 /** 申报跟进沿用 14 天兜底，与文件补件请求的默认间隔独立。 */

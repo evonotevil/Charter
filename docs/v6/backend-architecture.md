@@ -1,6 +1,6 @@
 # Charter 6.0 后端架构草案
 
-基于 5.6.1 的 `main@893ea23a3865270aaa8aad84d38954935c14a447`。业务层已实现申报定位、联络草稿、地址变更、文件包导出、工作台和全局搜索。保留现有档案版本，新增可选的文件包明细。以下调用供原型联调参考，前端交互和公共接口待双方共同确定。
+基于 5.6.1 的 `main@893ea23a3865270aaa8aad84d38954935c14a447`。业务层已实现申报定位、联络草稿、地址变更、文件包导出、工作台和全局搜索。保留现有档案版本，文件包明细、联系日志扩展和地址撤销依据均为可选字段。以下调用供原型联调参考，前端交互和公共接口待双方共同确定。
 
 ## 已实现的业务逻辑
 
@@ -13,13 +13,27 @@
 
 尚未接入页面，不执行迁移。新接口使用 `store.filingDrafts`。旧页面的 `store.draft`、`store.confirmSent` 仍供旧交互使用，不能用来自动保存编辑内容。
 
-1. **分组**　`groupFilingContacts(store, keys)` 按当前经办方 ID 和联络目的拆分明确选中的申报。未分配和已不在当期的键列入 `excluded`。同名中介仍分开。暂用中介的主联系人，是否支持另选对接人待确认。
+1. **分组**　`groupFilingContacts(store, keys)` 按当前经办方 ID 和联络目的拆分明确选中的申报。未分配和已不在当期的键列入 `excluded`。同名中介仍分开。起草时默认使用中介的主联系人。确认已联系时可单独选择实际对接人。
 2. **起草和恢复**　从选择事项时保留的 `session` 和完整键创建请求。调用 `store.filingDrafts.open({ session, keys, purpose, channel })`，一次只接收一组。目的为 `handoff` 或 `followUp`，渠道为 `email` 或 `message`。同一组重新排序不新建草稿。单件邮件使用默认模板和模板中的署名标签，多件沿用编号清单并附一次署名。`list(session)` 返回请求索引，含 `revision`、`edited`、`updatedAt`。只打开过的草稿不进入工作台或本机存档。
 3. **编辑和复核**　`save(draft, text)` 同步更新内存并排队写本机安全存储。后续操作请使用返回的最新版 `draft`。遇到 `needsReview` 时保留手写正文，展示 `changes` 和最新依据 `current`。用户核对后传 `save(draft, text, current)`。再次变化会继续要求核对。`blocked` 禁止复制和确认，允许取回已有正文。`conflict` 表示该版本已被修改或丢弃，旧编辑器应保留自己的输入。用户明确丢弃时调用 `discard(draft)`。
 4. **复制**　`await store.filingDrafts.copy(draft)` 只复制已保存并通过复核的内容，不发信、不改交办状态。区分空正文、复制失败和复制期间版本变化的 `copiedPrevious`。最后一种情况下系统剪贴板已有之前的文字。
 5. **记录联系**　用户明确确认后调用 `await store.confirmFilingContact(draft)`。校验整组后登记联系，保留申报未完成状态。返回 `recorded` 后可用 `undo()` 撤销本批，结果为 `undone`、`conflict`（含冲突事项的 `keys`）或 `stale`。新接口由页面提示，旧版完成操作的撤销可传 `{ silent: true }` 关闭内置提示。`saveFailed` 表示修改只保留在内存，可用 `store.retrySave()` 重试写盘。不要再次提交联系。日志不含草稿正文。
 
-**本机草稿**　保存或丢弃后等待 `await store.filingDrafts.flush(session)`。仅 `saved` 表示队列写入成功。`saving` 表示有更新仍在写入。`memoryOnly` 表示没有可用的安全存储或无法确认档案身份。`saveFailed` 时用 `flush(session, true)` 重试。`readFailed` 时禁止覆盖旧密文，保留用户手里的文字，先处理本机存储错误。不要用普通偏好或共享 JSON 存正文。
+### 第七批 · 补录实际联系
+
+`await store.confirmFilingContact(draft, { contactedOn, contactID })` 适用于单件和同一经办方的批量确认。第二个参数及其中两个字段均可省略。
+
+| 输入或结果 | 联调约定 |
+|---|---|
+| `contactedOn` | 使用真实的 `YYYY-MM-DD` 日历日期，最晚为档案当前日 `store.today`，默认当天。日期无效或在将来时返回 `{ kind: "invalid", reason: "date" }` |
+| `contactID` | 选项从 `contactsOf(party)` 取得。未选时默认主联系人，旧档案没有任何联系人时仍可只记录经办方。失效、跨方或重复的标识返回 `{ kind: "invalid", reason: "contact" }`，整批不写入 |
+| `recorded` | 实际联系日写入 `sent.contactedOn`，确认时刻留在 `sent.at`。只记录经办方和对接人标识，不写入邮箱、电话或正文。指定实际对接人不会重写称呼或收件人，也不会发信 |
+
+在同一轮交办里，较早的补录会追加到历史，`handedOffOn` 保留本轮最近的实际联系日。工作台和提醒从该日起算。旧记录只有日志时，取最近一次退回之后的有效 `sent`，缺少实际联系日时兼容旧时间戳。遇到保存失败仍使用 `retrySave()`，不要重复确认。
+
+### 本机草稿
+
+保存或丢弃后等待 `await store.filingDrafts.flush(session)`。仅 `saved` 表示队列写入成功。`saving` 表示有更新仍在写入。`memoryOnly` 表示没有可用的安全存储或无法确认档案身份。`saveFailed` 时用 `flush(session, true)` 重试。`readFailed` 时禁止覆盖旧密文，保留用户手里的文字，先处理本机存储错误。不要用普通偏好或共享 JSON 存正文。
 
 同一目录与 `charter.json` 创建时间共同确定本机草稿的存储键，无需改旧档案。Electron 使用已有系统安全存储，独立于共享档案及其备份。移动目录不会自动带走草稿。普通重载保留同一档案的已编辑内容，旧句柄返回 `sessionMismatch`。使用新会话重新查询并校验最新来源。切换目录后仅显示新档案的草稿，清空、替换示例或恢复备份时清除对应的旧草稿。打开档案或应用检测到跨日时清理全部关联申报均办结满 90 天的草稿。未办结、完成日缺失或找不到关联记录时保留。应用关闭期间没有后台清理，不支持两台设备同步草稿或多个进程同时写同一份草稿。
 
@@ -49,7 +63,14 @@
 
 提交前若用户调整了输入，应重新预览。用户确认后调用这次结果的 `await result.confirm()`。提交会重新检查来源和同一组业务结果，只有 `saved` 才表示已保存。返回 `conflict` 时重新核对，`externalChange` 表示磁盘上的相关集合已变化，先处理同步差异。保存中断且回滚成功时返回 `saveFailed`，可重试。若返回 `recoveryRequired`，暂停写入，先检查档案和备份，再显式重新载入。
 
-保存结果的 `await saved.undo()` 只撤回该条记录、地址和本次新增的文件标记。若已有对应申报记录、地址被再次改动或相关文件有后续编辑，撤销会停止。地址提交和撤销成功后，旧版撤销栈中涉及相同数据集合的快照会失效，避免旧快照覆盖新资料。保留无关集合的撤销步骤。
+### 第七批 · 按变更标识撤销
+
+保存成功后的 `await saved.undo()` 仍适用于原会话。重启或重载后，从当前档案历史中重新获取记录和当前会话，使用 `await store.undoAddressChange({ session, changeID: change.id })`。请在展示撤销选项时保留这个会话值，避免将旧选择带入其他档案。
+
+- **范围**　通过 `previewAddressChange` 预览并确认后保存的新记录带有可选的 `addressUndo`。历史记录缺少此字段时不要显示可撤销状态。旧页面直接调用 `editCompanyField` 或 `recordStructuredChange` 的记录没有该依据。不从摘要提取旧地址。
+- **效果**　成功返回 `undone`，移除该笔记录及其动态生成的未操作申报。只恢复本次改动的地址和本次新增的文件标记。未生效预约仅取消其计划及相关影响。已生效预约使用实际生效时的地址前值。同日预约按录入顺序生效。历史中涉及本次改动集合的旧撤销快照失效，保留无关集合的撤销步骤。
+- **冲突**　已办理关联申报、有后续地址变更、文件记录被编辑、标记被后续变更共用、标识不唯一或撤销依据缺失时，返回 `conflict`，不改档案。文件按标记后的记录内容核对，跨系统恢复导致记录路径改变也可能阻止撤销。旧会话返回 `sessionMismatch`。其余写入状态与提交相同。
+
 
 以上保护适用于单个 Store 的串行保存。外部变化按文件修改时间识别，关联依据核查归属、版本和文件元数据。未对原件逐字节验证，也不保证跨设备同时写入或进程意外退出时的原子性。
 
@@ -142,9 +163,9 @@
 在 `desktop/` 运行下列检查，顺序执行以减少 PDF 测试的资源竞争。
 
 ```sh
-npm test -- src/test/v6-baseline.test.ts src/test/archivePreflight.test.ts src/test/filing{Target,FollowUp,Contacts,Text,Drafts}.test.ts --maxWorkers=2 --minWorkers=1
+npm test -- src/test/v6-baseline.test.ts src/test/archivePreflight.test.ts src/test/filing{Target,FollowUp,Contacts,Confirmation,Text,Drafts}.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/{workbench,workQueue,companyShortcuts,globalSearch,workspaceSearch,workspacePerf,draftStorage,filingDraftText}.test.ts --maxWorkers=2 --minWorkers=1
-npm test -- src/test/addressChange.test.ts src/test/eventDeadlines.test.ts --maxWorkers=2 --minWorkers=1
+npm test -- src/test/address{Change,Undo}.test.ts src/test/eventDeadlines.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/packet{Selection,Plan,Protection,Recovery,Output,History}.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/{backupLifecycle,backupMetadata,backupPlan,backupRollback,restoreNames,fullbackup,v561-backup-crossos}.test.ts --maxWorkers=2 --minWorkers=1
 ./node_modules/.bin/tsc --noEmit
@@ -153,4 +174,4 @@ npm test -- --maxWorkers=2 --minWorkers=1
 
 `src/test/fixtures/charter-5.6.1-v1.json` 是手工构造的精简虚构格式 1 备份内容。测试以 JSZip 在内存中组装，独立于当前导出器，验证旧回执、发送记录、自定义模板、改期、跟进、撤销及同日多次变更。另用内置模板和完整示例档案检查预检结果和只读约束。尚未验证真实档案迁移、系统通知投递和跨设备同步。
 
-已按 Claude 首轮交接报告调整业务接口。待联调项包括返回时恢复筛选与多选、统一准备文件包快捷键、指定联系日期与对接人、重启后按变更 ID 撤销地址变更、真实系统安全存储和双端同步验证。跨品牌合写与多件邮件格式仍需产品确认。交接时分别列明云端工作区分支与 SHA、远程分支与 SHA、推送状态、测试结果和未覆盖平台。
+已按 Claude 首轮交接报告调整业务接口。待联调项包括返回时恢复筛选与多选、统一准备文件包快捷键、联系补录和按变更 ID 撤销的页面接线、真实系统安全存储和双端同步验证。跨品牌合写与多件邮件格式仍需产品确认。交接时分别列明云端工作区分支与 SHA、远程分支与 SHA、推送状态、测试结果和未覆盖平台。
