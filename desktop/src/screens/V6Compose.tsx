@@ -7,7 +7,7 @@ import { platform } from "../platform/platform";
 import { useApp } from "../state/hooks";
 import { Icon } from "../ui/Icon";
 import { Button, DateField, Modal, Note, Pill, Segmented, SelectField, SheetScaffold, TextField, shortcutLabel } from "../ui/kit";
-import { type Channel, type Draft, type DraftSource, type DraftState, type Purpose, type StorageStatus, changeText, pastDrafts, portsOf, sayUndo } from "./v6ports";
+import { type Channel, type Draft, type DraftSource, type DraftState, type Purpose, type StorageStatus, changeText, joinDraft, pastDrafts, portsOf, sayUndo } from "./v6ports";
 import "./v6.css";
 
 // 只有业务层确认写进本机才说“已保存”
@@ -40,6 +40,7 @@ export function DraftEditor({ keys, purpose, onRecorded, onUnsaved, rows = 8, au
   const held = useRef<Draft | null>(null); // 当前草稿的最新版本
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => { if (detail) panel.current?.scrollIntoView({ block: "nearest" }); }, [detail, wrong]);
+  const seat = useRef<ReturnType<typeof joinDraft> | null>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -56,8 +57,9 @@ export function DraftEditor({ keys, purpose, onRecorded, onUnsaved, rows = 8, au
     setMark("");
     const s = accept(ports.drafts.open(request()));
     if ("draft" in s && s.draft) { setText(s.draft.text); if (s.draft.edited) void flush(); }
-    // 没改过的草稿离开时丢弃，“接着写”里只留真正写过的
-    return () => { const h = held.current; if (h && !h.edited && h.session === ports.session) ports.drafts.discard(h); };
+    const me = (seat.current = joinDraft(ports, id, () => follow.current()));
+    // 没改过的草稿离开时丢弃，“接着写”里只留真正写过的；别处还开着就留给那边
+    return () => { me.leave(held.current); };
   }, [id, session, loading]);
   // 档案有改动时重新核对；不覆盖手里的文字
   useEffect(() => {
@@ -69,6 +71,14 @@ export function DraftEditor({ keys, purpose, onRecorded, onUnsaved, rows = 8, au
   // 停手片刻后问一次是否已写进本机
   useEffect(() => { if (!held.current?.edited) return; setDisk((d) => (d === "saved" ? "saving" : d)); const t = setTimeout(() => void flush(), 400); return () => clearTimeout(t); }, [text]);
 
+  const follow = useRef(() => {});
+  follow.current = () => {
+    if (state?.kind === "conflict" || state?.kind === "sessionMismatch") return; // 手里有没存进去的文字，不覆盖
+    const s = accept(ports.drafts.open(request())); if ("draft" in s && s.draft) setText(s.draft.text);
+    setMark("");
+  };
+  const tell = () => seat.current?.tell();
+
   const edit = (v: string) => {
     setText(v); setMark("");
     const h = held.current; if (!h) return;
@@ -76,23 +86,25 @@ export function DraftEditor({ keys, purpose, onRecorded, onUnsaved, rows = 8, au
     if (s.kind === "conflict" || s.kind === "sessionMismatch") { setState(s); return; }
     if ("draft" in s && s.draft) held.current = s.draft;
     setState((old) => (old?.kind === "needsReview" && s.kind === "ready" ? { ...old, draft: s.draft } : s));
+    tell();
   };
   const reviewed = (keep: boolean) => {
     if (state?.kind !== "needsReview" || !held.current) return;
     const next = keep ? text : state.current.generatedText, before = text;
     const s = accept(ports.drafts.save(held.current, next, state.current));
-    setText(next); setMark("");
+    setText(next); setMark(""); tell();
     if (!keep && "draft" in s) store.showToast("已按最新资料重写。", () => edit(before));
   };
   const takeOver = () => {
     const s = ports.drafts.open(request());
     if ("draft" in s && s.draft) accept(ports.drafts.save(s.draft, text)); else accept(s);
+    tell();
   };
   const startOver = () => {
     const h = held.current, before = text; if (!h) return;
     ports.drafts.discard(h);
     const s = accept(ports.drafts.open(request())); if ("draft" in s && s.draft) setText(s.draft.text);
-    setMark(""); store.showToast("这封草稿已丢弃。", () => { if (alive.current) edit(before); else { const d = ports.drafts.open(request()); if ("draft" in d && d.draft) ports.drafts.save(d.draft, before); } });
+    setMark(""); tell(); store.showToast("这封草稿已丢弃。", () => { if (alive.current) edit(before); else { const d = ports.drafts.open(request()); if ("draft" in d && d.draft) ports.drafts.save(d.draft, before); } });
   };
   const ready = state?.kind === "ready";
   const party = store.party(held.current?.source.recipient.partyID), contacts = party ? contactsOf(party) : [];

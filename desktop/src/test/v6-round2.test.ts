@@ -4,7 +4,7 @@ import * as D from "../domain/day";
 import { contactsOf } from "../domain/models";
 import { MemoryPlatform } from "../platform/memory";
 import { platform, setPlatform } from "../platform/platform";
-import { pastDrafts, portsOf, sayUndo, unfinished, type FilingFilters, type WorkQueue } from "../screens/v6ports";
+import { joinDraft, pastDrafts, portsOf, sayUndo, unfinished, type FilingFilters, type WorkQueue } from "../screens/v6ports";
 import { batchHint, describe as line } from "../screens/v6queue";
 import { searchSections, type Scope } from "../screens/v6search";
 import { viewMemory } from "../screens/v6view";
@@ -71,6 +71,15 @@ describe("草稿与联系", () => {
     let seen = ""; sayUndo(s, u, (k) => { seen = k; }); expect(s.toast?.actionTitle).toBe("看这件"); s.toast?.action?.(); expect(seen).toBe(o.key);
   });
   it("存盘状态只在确认后才算已保存", async () => { const { p, d } = start(); p.drafts.save(d, "手写"); expect((await p.drafts.flush(p.session)).kind).not.toBe("saving"); expect((await p.drafts.flush("别的会话")).kind).toBe("sessionMismatch"); });
+  it("详情和弹窗共用一份草稿：关掉弹窗不丢弃，全关掉才丢弃没改过的", () => {
+    const { p, d } = start(), a = joinDraft(p, "x", () => {}), b = joinDraft(p, "x", () => {});
+    b.leave(d); expect(p.drafts.validate(d).kind).toBe("ready"); a.leave(d); expect(p.drafts.validate(d).kind).toBe("conflict");
+  });
+  it("一处改了字，另一处跟上；改过的草稿全关掉也留着；没经过编辑器的改动仍是冲突", () => {
+    const { p, d } = start(); let told = 0; const a = joinDraft(p, "y", () => { told++; }), b = joinDraft(p, "y", () => { throw new Error("不该通知自己"); });
+    const e = p.drafts.save(d, "弹窗里改的"); b.tell(); expect(told).toBe(1); if (e.kind !== "ready") throw new Error(e.kind);
+    expect(p.drafts.save(d, "旧版本").kind).toBe("conflict"); b.leave(e.draft); a.leave(e.draft); expect(p.drafts.validate(e.draft).kind).toBe("ready");
+  });
   it("旧版本不能覆盖新版本", () => { const { p, d } = start(); p.drafts.save(d, "新的"); expect(p.drafts.save(d, "旧窗口").kind).toBe("conflict"); });
   it("复制不改状态；确认后开始算跟进日，申报仍未完成；撤销还原", async () => {
     const { p, o, d } = start(); const now = () => s.openObligations.find((x) => x.key === o.key)!;
