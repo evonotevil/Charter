@@ -7,12 +7,10 @@ import * as D from "../domain/day";
 import type { Day } from "../domain/day";
 import { SlideBg, TweenNumber, reducedMotion } from "./motion";
 import { Icon } from "./Icon";
+import { cmdKey } from "./keys";
 import { platform } from "../platform/platform";
 
-/** 快捷键的显示：Mac 用 ⌘ / ⇧，Windows 用 Ctrl+ / Ctrl+Shift+。 */
-export function shortcutLabel(key: string, shift = false) {
-  return platform().os === "mac" ? `${shift ? "⇧" : ""}⌘${key}` : `${shift ? "Ctrl+Shift+" : "Ctrl+"}${key}`;
-}
+export { shortcutLabel } from "./keys";
 
 /** 页面级快捷键须让当前对话框及教程先处理键盘输入。 */
 export function hasActiveModal() {
@@ -781,7 +779,7 @@ export function SheetScaffold({ title, subtitle, width = 560, height, children, 
     <div className={`sheet ${className ?? ""}`.trimEnd()} style={{ width: `min(${width}px, calc(100vw - 48px))`, maxHeight: h, height: fixedHeight ? h : undefined }}
       onKeyDown={(e) => {
         onKeyDown?.(e);
-        if (!e.defaultPrevented && e.key === "Enter" && (e.metaKey || e.ctrlKey) && onSubmit) { e.preventDefault(); onSubmit(); }
+        if (!e.defaultPrevented && e.key === "Enter" && cmdKey(e) && onSubmit) { e.preventDefault(); onSubmit(); }
       }}>
       <div className={`sheet-head ${headerCenter ? "has-center" : ""}`} style={headerTrailing || onCloseButton || headerCenter ? { display: "flex", flexDirection: "row", alignItems: "center", gap: 16, textAlign: "left" } : undefined}>
         <div className="sheet-head-title"><span className="row gap10 u-min-width-0 u-flex-wrap-wrap"><span className="t-sheet" title={title}>{title}</span>{context && <span className="sheet-context">{context}</span>}</span>

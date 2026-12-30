@@ -1,5 +1,6 @@
 // 公司页：列表 + 详情；矩阵与结构在单独文件。移植自 CompaniesView.swift / CompanyArchiveView.swift。
 
+import { cmdKey } from "../ui/keys";
 import { EmptyArt } from "../ui/EmptyArt";
 import { companyTint } from "../ui/uistyle";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -122,7 +123,7 @@ function Overview() {
       : b.severity - a.severity || (a.next?.due ?? "9999").localeCompare(b.next?.due ?? "9999") || a.c.name.localeCompare(b.c.name, "zh"));
   const prog = useProgressive(shown.length, `${q}|${sort}|${router.groupFilter ?? ""}`);
   useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (!hasActiveModal() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.focus(); } };
+    const h = (e: KeyboardEvent) => { if (!hasActiveModal() && cmdKey(e) && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.focus(); } };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, []);
@@ -181,7 +182,7 @@ function Overview() {
   const group = f && f !== ungrouped ? store.group(f) : undefined;
   const tool = (
           <div className="toolbar">
-            <label className="search u-width-240px" title="搜索公司（Ctrl/⌘ F）">
+            <label className="search u-width-240px" title={`搜索公司（${shortcutLabel("F")}）`}>
               <Icon name="magnifyingglass" size={14} />
               <input ref={search} className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索公司、编号或法域" />
             </label>

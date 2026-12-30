@@ -1,4 +1,5 @@
 // beta.25：加密备份的导出窗口和输入密码窗口（Figma「备份加密」①②）
+import { secretPlace } from "../ui/keys";
 import { useEffect, useState } from "react";
 import { useApp } from "../state/hooks";
 import { platform } from "../platform/platform";
@@ -141,7 +142,7 @@ export function AutoBackupGroup() {
       <SRow title="保留份数" detail="超出的旧备份会自动删掉。">
         <Segmented ariaLabel="保留份数" value={prefs.keep} onChange={(v) => save({ ...prefs, keep: v })} options={[[3, "3"], [7, "7"], [14, "14"], [30, "30"]]} />
       </SRow>
-      {canKeepPassword() && <SRow title="加密" detail={prefs.encrypted ? "已加密，密码保存在这台电脑的系统钥匙串里。" : "不加密的备份谁拿到都能打开。"}>
+      {canKeepPassword() && <SRow title="加密" detail={prefs.encrypted ? `已加密，密码${secretPlace()}。` : "不加密的备份谁拿到都能打开。"}>
         {prefs.encrypted ? <Button size="small" onClick={async () => { await saveAutoPassword(null); save({ ...prefs, encrypted: false }); }}>关闭加密</Button>
           : <Button size="small" icon="lock" onClick={() => setAskPw(true)}>设置密码…</Button>}
       </SRow>}
@@ -169,7 +170,7 @@ function AutoPasswordSheet({ onClose, onSaved }: { onClose: () => void; onSaved:
     <SheetScaffold className="bk-sheet" title="自动备份密码" width={480} onCloseButton={onClose}
       trailing={<><Button onClick={onClose}>取消</Button><Button kind="primary" icon="lock" onClick={() => void submit()}>保存</Button></>}>
       <div className="col gap16">
-        <Note icon="lock.shield">密码保存在这台电脑的系统钥匙串里，自动备份时使用。在别的电脑上恢复时需要手动输入。</Note>
+        <Note icon="lock.shield">密码{secretPlace()}，自动备份时使用。在别的电脑上恢复时需要手动输入。</Note>
         <PasswordField label="密码" value={pw} onChange={setPw} autoFocus onEnter={() => void submit()} error={tried ? errPw : undefined} />
         <PasswordField label="再输一次" value={pw2} onChange={setPw2} onEnter={() => void submit()} error={tried ? errPw2 : undefined} />
         <div className="col gap6"><Checkbox checked={ack} onChange={setAck}>我已把密码记在安全的地方，忘记密码就无法恢复</Checkbox>

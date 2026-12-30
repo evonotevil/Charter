@@ -1,5 +1,6 @@
 // 文件页：按归属分组的现行文件，筛选、多选、导出 ZIP、继续未完成的导入。移植自 FilesView.swift。
 
+import { cmdKey, multiKey } from "../ui/keys";
 import { GroupFilter } from "./Companies";
 import { companyTint } from "../ui/uistyle";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -208,7 +209,7 @@ function DocumentsView() {
     const h = (e: KeyboardEvent) => {
       if (router.sheet || hasActiveModal() || document.querySelector(".files-owner-popover")) return;
       const editing = (e.target as HTMLElement)?.closest("input, textarea, [contenteditable]");
-      const cmd = e.metaKey || e.ctrlKey;
+      const cmd = cmdKey(e);
       if (cmd && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.focus(); return; }
       if (cmd && e.key.toLowerCase() === "a" && !editing && ordered.length) { e.preventDefault(); setSelected(new Set(ordered.map((d) => d.id))); anchor.current = visibleOrder.current[0]?.id ?? null; return; }
       if (e.key === "Escape" && !e.isComposing && !document.querySelector(".popover:not(.ghost-out)")) {
@@ -238,7 +239,7 @@ function DocumentsView() {
         return;
       }
     }
-    if (e.metaKey || e.ctrlKey || e.shiftKey) { toggle(id); return; }
+    if (multiKey(e)) { toggle(id); return; }
     setSelected(new Set()); anchor.current = id;
     router.open({ kind: "document", id });
   }, [router, toggle]);
@@ -366,7 +367,7 @@ function DocumentsView() {
               {filter === 1 && <Segmented className="files-horizon-filter seg-scroll" options={[[30, "30 天"], [60, "60 天"], [90, "90 天"], [183, "半年"]]} value={horizon} onChange={(v) => router.set("filesHorizon", v)} />}
             </div>
             <div className="files-toolbar-tools">
-              <div className="search files-search" title="搜索文件（Ctrl/⌘ F）">
+              <div className="search files-search" title={`搜索文件（${shortcutLabel("F")}）`}>
                 <Icon name="magnifyingglass" size={14} />
                 <input ref={search} className="field" aria-label="搜索文件" title={`搜索（${shortcutLabel("F")}）`} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索类型、公司、人员或文件名" />
                 {query && <button type="button" className="files-query-clear" aria-label="清除文件搜索"

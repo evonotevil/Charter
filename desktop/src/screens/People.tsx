@@ -1,3 +1,4 @@
+import { cmdKey } from "../ui/keys";
 import * as D from "../domain/day";
 // 人员与中介：人员页签（任职、持股、代持、个人文件；新建、编辑、合并、删除）和中介页签。
 
@@ -32,7 +33,7 @@ export function PeopleView() {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (hasActiveModal()) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.focus(); return; }
+      if (cmdKey(e) && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.focus(); return; }
       if (router.sheet || (e.target as HTMLElement)?.closest("input, textarea")) return;
       if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || !list.length) return;
       e.preventDefault();
@@ -55,7 +56,7 @@ export function PeopleView() {
         <div className="people-split">
           <Card flush className="people-list-card">
             <div className="people-list-head">
-              <label className="search" title="搜索人员（Ctrl/⌘ F）"><Icon name="magnifyingglass" size={14} />
+              <label className="search" title={`搜索人员（${shortcutLabel("F")}）`}><Icon name="magnifyingglass" size={14} />
                 <input ref={search} className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索姓名或别名" title={`搜索（${shortcutLabel("F")}）`} /></label>
             </div>
             <div className="col scroll people-list-scroll">

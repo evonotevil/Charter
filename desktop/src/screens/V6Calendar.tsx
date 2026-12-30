@@ -1,4 +1,5 @@
 // 6.0 申报日历：任何入口都打开点的那件；多选后按中介分组联系；完成、联系、复制互不影响。
+import { multiKey } from "../ui/keys";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as D from "../domain/day";
 import type { Obligation } from "../domain/engine";
@@ -11,13 +12,11 @@ import { useStageFile } from "./common";
 import { FilingDeadlinePill, leftText } from "./InfoCard";
 import { BatchCompose, DraftEditor, PastDrafts, SaveAgain } from "./V6Compose";
 import { type FilingFilters, type FilingTarget, type Range, type UndoResult, portsOf, sayUndo, unfinished } from "./v6ports";
-import { viewMemory } from "./v6view";
+import { type CalendarScope, type FilingStatus as Status, landOn, liveScope, plainScope, viewMemory } from "./v6view";
 import "./due558.css";
 import "./v6.css";
 
 const rangeLabel: Record<Range, string> = { 90: "90 天内", 365: "一年内", 0: "全部" };
-const plain: FilingFilters = { group: "", company: "", party: "", range: 365 };
-type Status = "" | "todo" | "followUp" | "waiting";
 const statusLabel: Record<Status, string> = { "": "全部", todo: "还没联系", followUp: "该跟进", waiting: "等回复" };
 
 export function V6Calendar({ feedback }: { feedback: ReactNode }) {
@@ -25,32 +24,32 @@ export function V6Calendar({ feedback }: { feedback: ReactNode }) {
   const ports = portsOf(store);
   const mem = viewMemory(store);
   const saved = mem.calendar;
-  // 进页面时只解析一次目标：和上次离开时同一件 = 返回，直接恢复；否则按点的那件打开
+  const stateOf = (o: Obligation): Exclude<Status, ""> => { const u = ports.followUp(o); return !u ? "todo" : u.needsFollowUp ? "followUp" : "waiting"; };
+  const statusOf = (k: string): Status => { const o = store.openObligations.find((x) => x.key === k); return o ? stateOf(o) : ""; };
+  const ofCompany = (id: string): CalendarScope => ({ status: "", filters: { ...plainScope().filters, company: id, range: 0 } });
+  // 进页面时：和上次离开时同一件 = 返回，直接恢复；否则按点的那件打开
   const [entry] = useState(() => {
-    const scope = router.dueCompanyScope, key = router.selectedObligationKey, base = saved?.filters ?? plain;
-    if (scope) return { filters: { ...plain, company: scope, range: 0 as Range }, target: null, back: null as FilingFilters | null };
-    if (!key || saved?.key === key) return { filters: base, target: null, back: null };
-    const target = ports.resolve(key, base);
-    return target.kind === "open" ? { filters: target.filters, target, back: target.adjusted.length ? target.originalFilters : null } : { filters: base, target, back: null };
+    const scope = router.dueCompanyScope, key = router.selectedObligationKey, own = saved ? liveScope(store, saved) : plainScope();
+    if (scope) return { scope: ofCompany(scope), key: null, back: null, miss: null, fresh: true };
+    if (!key || saved?.key === key) return { scope: own, key: key ?? saved?.key ?? null, back: null, miss: null, fresh: false };
+    return { ...landOn(ports.resolve(key, own.filters), own, statusOf), fresh: true };
   });
-  useEffect(() => { router.dueCompanyScope = null; }, [router]);
-  const [f, setF] = useState<FilingFilters>(entry.filters);
-  const [loosened, setLoosened] = useState<FilingFilters | null>(entry.back);
-  const [status, setStatus] = useState<Status>("");
-  const [key, setKey] = useState<string | null>(() => (entry.target ? (entry.target.kind === "open" ? entry.target.obligation.key : null) : router.selectedObligationKey ?? saved?.key ?? null));
-  const [miss, setMiss] = useState<FilingTarget | null>(entry.target && entry.target.kind !== "open" ? entry.target : null);
-  const [picked, setPicked] = useState<Set<string>>(() => new Set(entry.target ? [] : saved?.picked ?? []));
+  const [f, setF] = useState<FilingFilters>(entry.scope.filters);
+  const [status, setStatus] = useState<Status>(entry.scope.status);
+  const [loosened, setLoosened] = useState<CalendarScope | null>(entry.back);
+  const [key, setKey] = useState<string | null>(entry.key);
+  const [miss, setMiss] = useState<FilingTarget | null>(entry.miss);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(entry.fresh ? [] : saved?.picked ?? []));
   const [compose, setCompose] = useState<string[] | null>(null);
   const anchor = useRef<string | null>(null);
   const page = useRef<HTMLDivElement>(null), scroller = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(page, 760);
-  const [drawer, setDrawer] = useState(() => !!entry.target);
+  const [drawer, setDrawer] = useState(() => !!(entry.fresh && (entry.key || entry.miss)));
 
   const scopeIDs = f.group ? store.companyIDsForFilter(f.group) : null;
   const inFilters = useMemo(() => store.openObligations.filter((o) => (!f.range || D.daysBetween(store.today, o.due) <= f.range)
     && (!scopeIDs || scopeIDs.has(o.company.id)) && (!f.company || o.company.id === f.company) && (!f.party || store.responsibleParty(o)?.id === f.party))
     .sort((a, b) => a.due.localeCompare(b.due) || a.company.name.localeCompare(b.company.name)), [store.data, store.today, f]);
-  const stateOf = (o: Obligation): Exclude<Status, ""> => { const u = ports.followUp(o); return !u ? "todo" : u.needsFollowUp ? "followUp" : "waiting"; };
   const list = status ? inFilters.filter((o) => stateOf(o) === status) : inFilters;
   // 选中的那件不在列表里就是没有选中，绝不拿第一件顶替
   const sel = key ? store.openObligations.find((o) => o.key === key) : undefined;
@@ -58,23 +57,49 @@ export function V6Calendar({ feedback }: { feedback: ReactNode }) {
   const chosen = [...picked].filter((k) => visible.has(k));
 
   // 离开时记下视角。临时放宽的筛选不算用户自己的筛选。
-  const view = useRef({ f, key, picked, loosened }); view.current = { f, key, picked, loosened };
+  const view = useRef({ f, status, key, picked, loosened }); view.current = { f, status, key, picked, loosened };
+  const root = useRef(store.folder.root); // 换了档案就不能再把这份视角记下来
   const top = useRef(0);
-  useEffect(() => () => { const v = view.current; mem.calendar = { filters: v.loosened ?? v.f, key: v.loosened ? null : v.key, picked: [...v.picked], scroll: top.current };
+  useEffect(() => () => { const v = view.current; if (store.folder.root !== root.current) return;
+    mem.calendar = { ...(v.loosened ?? { filters: v.f, status: v.status }), key: v.loosened ? null : v.key, picked: [...v.picked], scroll: top.current };
     // 从侧栏离开就不再带着临时目标；去公司页核对再回来则照旧打开它
     if (v.loosened && router.backTarget?.section !== "due") router.selectedObligationKey = null; }, []);
+  const first = useRef(true);
+  const center = (k: string) => document.querySelector(`[data-key="${CSS.escape(k)}"]`)?.scrollIntoView({ block: "center" });
   useLayoutEffect(() => {
-    if (!entry.target && saved && scroller.current) scroller.current.scrollTop = saved.scroll;
-    else if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "center" });
+    if (!entry.fresh && saved && scroller.current) scroller.current.scrollTop = saved.scroll; else if (key) center(key);
   }, []);
+  // 已经在日历里时，搜索、提示条等仍可能要求打开另一件。只认别处写进来的目标，自己选行写回去的不算
+  const seen = useRef(router.selectedObligationKey);
+  const [jump, setJump] = useState<string | null>(null);
+  useEffect(() => {
+    const scope = router.dueCompanyScope, want = router.selectedObligationKey;
+    router.dueCompanyScope = null;
+    if (scope && !first.current) {
+      const s = ofCompany(scope); setF(s.filters); setStatus(s.status); setLoosened(null); setMiss(null); setKey(null); setDrawer(false);
+      router.selectedObligationKey = seen.current = null;
+    } else if (want && want !== seen.current) {
+      const own = loosened ?? { filters: f, status }, to = landOn(ports.resolve(want, own.filters), own, statusOf);
+      setF(to.scope.filters); setStatus(to.scope.status); setLoosened(to.back); setMiss(to.miss); setKey(to.key); setDrawer(true);
+      seen.current = to.key; if (!to.key) router.selectedObligationKey = null; else setJump(to.key);
+    }
+    first.current = false;
+  });
+  useEffect(() => { if (jump) { center(jump); setJump(null); } }, [jump]);
+  // 用户自己换了筛选，右边也要跟着换，不留着列表里已经没有的那件
+  const shape = JSON.stringify([f, status]), was = useRef(shape);
+  useEffect(() => { if (was.current === shape) return; was.current = shape; if (key && !visible.has(key)) setKey(null); }, [shape]);
   // 没有指定目标时默认看最急的一件；指定了却打不开时不能这样做
   useEffect(() => { if (!key && !miss && list.length) setKey(list[0].key); }, [key, miss, list]);
-  useEffect(() => { if (router.selectedObligationKey !== key) router.set("selectedObligationKey", key); }, [key]);
+  // 窄窗里抽屉关着就是没有打开任何一件，这样再搜同一件仍能打开
+  const shown = narrow && !drawer ? null : key;
+  useEffect(() => { seen.current = shown; if (router.selectedObligationKey !== shown) router.set("selectedObligationKey", shown); }, [shown]);
 
   const change = (next: Partial<FilingFilters>) => {
     setLoosened(null);
     setF((old) => { const n = { ...old, ...next }; if (next.group && n.company && !store.companyIDsForFilter(next.group)?.has(n.company)) n.company = ""; return n; });
   };
+  const setProgress = (s: Status) => { setLoosened((l) => l && { ...l, status: s }); setStatus(s); };
   const openRow = (o: Obligation) => { setMiss(null); setKey(o.key); setDrawer(true); };
   const pick = (k: string, range: boolean) => {
     const a = list.findIndex((o) => o.key === anchor.current), b = list.findIndex((o) => o.key === k);
@@ -122,14 +147,14 @@ export function V6Calendar({ feedback }: { feedback: ReactNode }) {
   let drawn = 0;
   const batches = chosen.length ? ports.group(chosen) : null;
   const n = (s: Exclude<Status, "">) => inFilters.filter((o) => stateOf(o) === s).length;
-  const detail = sel ? <Detail key={sel.key} o={sel} onFinish={finish} /> : miss ? <Miss t={miss} onOpen={(o) => { setMiss(null); setKey(o.key); }} onCompany={(id) => { change({ ...plain, company: id, range: 0 }); setMiss(null); }} /> : null;
-  const names = loosened && [loosened.group && store.filterName(loosened.group), loosened.company && store.company(loosened.company)?.name, loosened.party && store.party(loosened.party)?.name, loosened.range && rangeLabel[loosened.range]].filter(Boolean).join("、");
+  const detail = sel ? <Detail key={sel.key} o={sel} onFinish={finish} /> : miss ? <Miss t={miss} onOpen={(o) => { setMiss(null); setKey(o.key); }} onCompany={(id) => { setProgress(""); change(ofCompany(id).filters); setMiss(null); }} /> : null;
+  const names = loosened && [loosened.filters.group && store.filterName(loosened.filters.group), loosened.filters.company && store.company(loosened.filters.company)?.name, loosened.filters.party && store.party(loosened.filters.party)?.name, loosened.status && statusLabel[loosened.status], loosened.filters.range && rangeLabel[loosened.filters.range]].filter(Boolean).join("、");
 
   return (
     <div className="page due-page"><div className="page-inner due-page-inner v6-calendar" ref={page} data-drawer-layout={narrow || undefined}>
       <PageHeader title="申报日历" subtitle={`${rangeLabel[f.range]} ${list.length} 件`} />
       <div className="row gap8 wrap due-filters filter-bar">
-        <div className="seg" role="group" aria-label="联系进度">{(["", "todo", "followUp", "waiting"] as Status[]).map((s) => <button key={s} className={status === s ? "on" : ""} aria-pressed={status === s} onClick={() => setStatus(s)}>{statusLabel[s]}<span className="seg-count">{s ? n(s) : inFilters.length}</span></button>)}</div>
+        <div className="seg" role="group" aria-label="联系进度">{(["", "todo", "followUp", "waiting"] as Status[]).map((s) => <button key={s} className={status === s ? "on" : ""} aria-pressed={status === s} onClick={() => setProgress(s)}>{statusLabel[s]}<span className="seg-count">{s ? n(s) : inFilters.length}</span></button>)}</div>
         <span className="spacer" />
         <ActionMenu title={f.group ? store.filterName(f.group) : "全部品牌"} size="small" entries={[item("全部品牌", !f.group ? "checkmark" : undefined, () => change({ group: "" })), ...store.data.groups.map((g) => item(g.name, f.group === g.id ? "checkmark" : undefined, () => change({ group: g.id })))]} />
         <ActionMenu title={f.company ? store.company(f.company)?.name ?? "公司" : f.party ? store.party(f.party)?.name ?? "中介" : "公司与中介"} icon="slider.horizontal.3" size="small" align="end" entries={[
@@ -141,7 +166,7 @@ export function V6Calendar({ feedback }: { feedback: ReactNode }) {
       </div>
       <div className="two due-layout">
         <div className="v6-list-col">
-        {loosened && <Note tone="info" action={<Button size="small" onClick={() => { setF(loosened); setLoosened(null); }}>恢复原筛选</Button>}>原来只看“{names}”，这件不在里面，已临时放宽。离开后会恢复。</Note>}
+        {loosened && <Note tone="info" action={<Button size="small" onClick={() => { setF(loosened.filters); setStatus(loosened.status); setLoosened(null); }}>恢复原筛选</Button>}>原来只看“{names}”，这件不在里面，已临时放宽。离开后会恢复。</Note>}
         <Card flush className="due-list-pane">
           <div ref={scroller} className="due-list-scroll" role="list" aria-label="申报事项" onScroll={(e) => { top.current = e.currentTarget.scrollTop; }}>
             {!list.length && <div className="v6-empty muted">{status ? `没有“${statusLabel[status]}”的申报。` : "这个范围里没有申报。"}</div>}
@@ -151,7 +176,7 @@ export function V6Calendar({ feedback }: { feedback: ReactNode }) {
                 {m.items.slice(0, prog.limit - from).map((o) => { const on = o.key === key, pickedOn = picked.has(o.key), u = ports.followUp(o); return (
                   <div key={o.key} role="listitem" className={`req v6-req ${chosen.length ? "picking" : ""}`} data-on={on || undefined} data-picked={pickedOn || undefined}>
                     <button type="button" className="v6-pick" role="checkbox" aria-checked={pickedOn} aria-label={`选中 ${o.company.name} ${o.rule.name}`} title="选中（X，Shift 可连选）" onClick={(e) => pick(o.key, e.shiftKey)}><span className={`mark sq ${pickedOn ? "on" : ""}`}>{pickedOn && <Icon name="checkmark" size={10} strokeWidth={3.5} />}</span></button>
-                    <button type="button" className="req-main" data-key={o.key} aria-current={on ? "true" : undefined} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) pick(o.key, e.shiftKey); else openRow(o); }}>
+                    <button type="button" className="req-main" data-key={o.key} aria-current={on ? "true" : undefined} onClick={(e) => { if (multiKey(e)) pick(o.key, e.shiftKey); else openRow(o); }}>
                       <span className="date col"><span>{D.short(o.due)}</span><span className="t-meta muted req-weekday">{D.weekdayName(o.due)}</span></span>
                       <span className="col u-min-width-0"><span className="title ellipsis">{o.rule.name}</span>
                         <span className="row gap6 t-meta muted u-min-width-0"><span className="v4-code req-jur">{badgeText(o.company.jurisdiction)}</span><span className="ellipsis">{o.company.name}</span></span></span>

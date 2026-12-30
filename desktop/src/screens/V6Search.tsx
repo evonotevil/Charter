@@ -1,4 +1,5 @@
 // 6.0 ⌘K：左边找，右边办。↑↓ 选结果，→ 进动作，← 回来，回车执行，Tab 换范围。
+import { enterLabel } from "../ui/keys";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as D from "../domain/day";
 import { contactsOf, type Company } from "../domain/models";
@@ -108,7 +109,6 @@ export function V6Search({ onClose }: { onClose: () => void }) {
   useEffect(() => { box.current?.querySelector(`[data-hit="${CSS.escape(cur?.id ?? "")}"]`)?.scrollIntoView({ block: "nearest" }); }, [cur?.id]);
 
   const key = (e: React.KeyboardEvent) => {
-    if (e.nativeEvent.isComposing) return; // 中文输入法选词时，回车和方向键归输入法
     const caretEnd = input.current ? input.current.selectionStart === query.length && input.current.selectionEnd === query.length : true;
     const i = cur ? flat.indexOf(cur) : -1;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -143,10 +143,10 @@ export function V6Search({ onClose }: { onClose: () => void }) {
               {s.rows.map((h) => <button key={h.id} id={`hit-${h.id}`} data-hit={h.id} type="button" tabIndex={-1} role="option" aria-selected={h === cur} className={`v6-hit ${h === cur ? "on" : ""}`} onMouseMove={() => { if (h !== cur) setId(h.id); }} onClick={() => actionsOf(h)[0]?.run()}>
                 {lead(h)}<span className="col grow u-min-width-0"><span className="t-row ellipsis">{h.title}</span>{h.sub && <span className="t-meta muted ellipsis">{h.sub}</span>}</span>{why(h) && <span className="t-small muted v6-why">{why(h)}</span>}</button>)}</div>)}</div>
             {cur && cur.kind !== "action" && <div className="col v6-acts" role="group" aria-label={`${cur.title} 的动作`}><span className="t-label ellipsis" title={cur.title}>{cur.title}</span>
-              {acts.map((a, i) => <button key={a.label} type="button" tabIndex={-1} className={`v6-act ${i === Math.max(actAt, 0) ? "on" : ""} ${actAt >= 0 ? "live" : ""}`} onClick={a.run}><Icon name={a.icon} size={15} /><span className="grow ellipsis">{a.label}</span>{a.note && <span className="t-meta muted">{a.note}</span>}{i === Math.max(actAt, 0) && <kbd>↩</kbd>}</button>)}</div>}
+              {acts.map((a, i) => <button key={a.label} type="button" tabIndex={-1} className={`v6-act ${i === Math.max(actAt, 0) ? "on" : ""} ${actAt >= 0 ? "live" : ""}`} onClick={a.run}><Icon name={a.icon} size={15} /><span className="grow ellipsis">{a.label}</span>{a.note && <span className="t-meta muted">{a.note}</span>}{i === Math.max(actAt, 0) && <kbd>{enterLabel()}</kbd>}</button>)}</div>}
           </>}
         </div>
-        <div className="row gap12 v6-search-foot t-meta muted"><span role="status" className="grow ellipsis">{said || (cur && cur.kind !== "action" ? "↑↓ 选择　→ 更多动作　↩ 执行" : "↑↓ 选择　↩ 执行")}</span>{q && <span>Tab 换范围</span>}<span>{shortcutLabel("K")} 随时打开</span></div>
+        <div className="row gap12 v6-search-foot t-meta muted"><span role="status" className="grow ellipsis">{said || (cur && cur.kind !== "action" ? `↑↓ 选择　→ 更多动作　${enterLabel()} 执行` : `↑↓ 选择　${enterLabel()} 执行`)}</span>{q && <span>Tab 换范围</span>}<span>{shortcutLabel("K")} 随时打开</span></div>
       </div>
     </Modal>
   );

@@ -1,3 +1,4 @@
+import { cmdKey, guardComposition } from "./ui/keys";
 import { autoCheckOnLaunch } from "./services/update";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -45,6 +46,7 @@ async function boot() {
   }
   let p = platform();
   document.documentElement.dataset.os = p.os;
+  guardComposition(window);
   let root = p.prefGet("dataRoot") ?? (await p.defaultRoot());
   // 5.5.6：第一次打开（数据文件夹是空的）先进入演示和入门教程；示例档案只在内存里
   const sampleDemo = shouldStartSampleDemo(p);
@@ -59,7 +61,7 @@ async function boot() {
   const router = new Router();
   const sync = new SyncMonitor();
   store.onSaved = () => sync.refreshSoon();
-  store.onDataCleared = () => router.resetSelection();
+  store.onDataCleared = () => { router.selectedObligationKey = null; router.resetSelection(); }; // 上一份档案里点开的申报不带进新档案
   store.sideEffects = (s) => {
     if (!s.isLoading && !s.loadFailed) void syncCalendarFile(s).catch(() => {});
     scheduleCalendarSync(s);
@@ -166,7 +168,7 @@ function App() {
   // 键盘快捷键（Mac 用 ⌘，Windows 用 Ctrl）
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      const cmd = e.metaKey || e.ctrlKey;
+      const cmd = cmdKey(e);
       if (!cmd || e.defaultPrevented) return;
       // 弹窗和教程自行处理快捷键；页面命令不能在它们后面打开另一张表单。
       if (router.sheet || hasActiveModal()) return;

@@ -1,4 +1,5 @@
 // 6.0 公司总览：先处理的事、没写完的邮件和常用公司在上，公司表在下。数字点开就是对应的列表。
+import { cmdKey } from "../ui/keys";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as D from "../domain/day";
 import type { Company } from "../domain/models";
@@ -53,7 +54,7 @@ function Workbench({ q }: { q: WorkQueue }) {
   const top = useRef(mem.home?.scroll ?? 0);
   useLayoutEffect(() => { if (page.current) page.current.scrollTop = top.current; return () => { mem.home = { ...view.current, scroll: top.current }; }; }, []);
   useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (!hasActiveModal() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.focus(); search.current?.select(); } };
+    const h = (e: KeyboardEvent) => { if (!hasActiveModal() && cmdKey(e) && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.focus(); search.current?.select(); } };
     window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h);
   }, []);
   // 条件归零后自动回到全部，不留下一张空表

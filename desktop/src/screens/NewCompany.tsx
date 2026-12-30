@@ -1,5 +1,6 @@
 // Charter 4 新建公司：一张表填完。股东选已有的公司或人，没有就就地新建；年审日期按法域规则自动排出。
 
+import { cmdKey } from "../ui/keys";
 import { PercentField } from "./Editors";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { platform } from "../platform/platform";
@@ -89,7 +90,7 @@ export function NewCompanySheet({ onClose, groupID, prefill, onCreated }: { onCl
   const [confirmSearch, setConfirmSearch] = useState(false);
   const openSearch = () => router.open({ kind: "quickSearch" });
   const requestSearch = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+    if (event.defaultPrevented || !cmdKey(event) || event.key.toLowerCase() !== "k") return;
     event.preventDefault();
     if (dirty) {
       setConfirmSearch(true);

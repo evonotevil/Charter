@@ -1,5 +1,6 @@
 // 6.0 写给中介：单件编辑器和多件分组窗口共用同一个编辑器。
 // 三步分开：复制只写剪贴板；“我已发出”才记联系、开始算跟进日；完成申报是另一个动作。
+import { cmdKey } from "../ui/keys";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as D from "../domain/day";
 import { contactsOf, latinPad } from "../domain/models";
@@ -148,7 +149,7 @@ export function DraftEditor({ keys, purpose, onRecorded, onUnsaved, rows = 8, au
     : mark === "empty" ? "正文是空的，没有复制。" : edited ? diskText[disk] : "还没改过";
   return (
     <div className="col gap8 v6-draft" onKeyDown={(e) => {
-      if (e.nativeEvent.isComposing || !(e.metaKey || e.ctrlKey) || e.key !== "Enter") return;
+      if (!cmdKey(e) || e.key !== "Enter") return;
       e.preventDefault(); e.stopPropagation(); if (e.shiftKey) void record(); else void copy();
     }}>
       <div className="row gap8">
@@ -167,7 +168,7 @@ export function DraftEditor({ keys, purpose, onRecorded, onUnsaved, rows = 8, au
         {contacts.length > 1 && <div className="row gap8 wrap"><span className="v4-label">联系了谁</span><SelectField<string> ariaLabel="实际联系的人" minWidth={132} value={whom ?? contacts[0].id} options={contacts.map((c) => [c.id, c.name || c.email] as [string, string])} onChange={(v) => { setWhom(v); setWrong(""); }} /></div>}
       </div>}
       <div className="row gap8 v6-draft-foot">
-        <span className={`t-meta grow u-min-width-0 ${wrong ? "red-text" : mark === "copied" ? "green-text" : mark === "previous" || mark === "empty" ? "amber-text" : "muted"}`} role="status">{status}</span>
+        <span className={`t-meta grow ellipsis u-min-width-0 ${wrong ? "red-text" : mark === "copied" ? "green-text" : mark === "previous" || mark === "empty" ? "amber-text" : "muted"}`} role="status" title={status ?? undefined}>{status}</span>
         {edited && !lost && !mark && <button type="button" className="icon-btn" aria-label="丢弃草稿" title="丢弃草稿，回到模板" onClick={startOver}><Icon name="trash" size={14} /></button>}
         <button type="button" className="icon-btn" aria-expanded={detail} disabled={!ready || busy} aria-label="不是今天联系的" title={contacts.length > 1 ? "补记：改联系日期或对接人" : "补记：改联系日期"} onClick={() => { if (detail) { setWhen(undefined); setWhom(undefined); setDateOk(true); setWrong(""); } setDetail(!detail); }}><Icon name="calendar.badge.clock" size={14} /></button>
         <Button size="small" icon="doc.on.doc" disabled={!ready || busy} kind={mark === "copied" ? "quiet" : "secondary"} title={`复制（${shortcutLabel("↩")}）`} onClick={() => void copy()}>{mark === "copied" ? "再复制一次" : "复制"}</Button>

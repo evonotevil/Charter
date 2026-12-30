@@ -50,6 +50,23 @@
 .v6-early { align-self: flex-start; }
 /* 矮窗口里把高度留给正文下面的复制和记录 */
 @media (max-height: 800px) { .due-detail-scroll .v6-draft .field { height: 132px; } .v6-facts { gap: 6px 12px; } }
+/* 1080p 开 150% 缩放的 Windows 笔记本、13 寸 Mac 分屏：标题和页脚让出高度，正文必须看得见 */
+@media (max-height: 760px) {
+  .v6-calendar.page-inner { --page-gap: 12px; padding-bottom: 16px; }
+  .v6-calendar > .page-head { flex-direction: row; align-items: baseline; gap: 12px; }
+  .v6-calendar > .page-head .page-head-row { min-height: 0; }
+  .v6-calendar > .page-head h1 { font-size: var(--fs-headline); }
+  .v6-detail .due-detail-head { gap: 0; padding-block: 12px 6px; }
+  .v6-detail .due-detail-actions { padding-block: 8px 10px; }
+  .due-detail-scroll .due-sec:not(:first-child) { padding: 8px 0; }
+  .due-detail-scroll .v6-draft { gap: 6px; }
+  .due-detail-scroll .v6-draft .field { height: 104px; }
+}
+/* 详情较窄时保存状态单独一行，不能截断：它关系到草稿会不会丢 */
+@media (max-width: 1320px) {
+  .v6-detail .v6-draft-foot { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; padding-block: 2px 6px; }
+  .v6-detail .v6-draft-foot > [role="status"] { flex: 1 0 100%; }
+}
 .v6-when { padding: 10px 12px; border-radius: var(--r-control); background: var(--surface-sunken); scroll-margin-bottom: 64px; }
 .v6-when .v4-label { min-width: 72px; }
 .v6-past { padding: 12px; border-radius: var(--r-control); background: var(--surface-sunken); }

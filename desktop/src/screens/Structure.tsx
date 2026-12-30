@@ -3,6 +3,7 @@
 // 连线 2px 圆角折线，比例写在浅绿小胶囊里；无依据为虚线，代持为琥珀色。
 // 点选节点高亮整条控制链并在右侧出摘要；双击打开。搜索并居中、折叠、以它为中心、键盘切换、导出图片；另有缩进列表视图。
 
+import { cmdKey } from "../ui/keys";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Day } from "../domain/day";
 import * as D from "../domain/day";
@@ -120,7 +121,7 @@ export function StructureView() {
   };
 
   useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (!hasActiveModal() && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.focus(); search.current?.select(); } };
+    const h = (e: KeyboardEvent) => { if (!hasActiveModal() && cmdKey(e) && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.focus(); search.current?.select(); } };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, []);

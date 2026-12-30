@@ -7,7 +7,7 @@ import { platform, setPlatform } from "../platform/platform";
 import { joinDraft, pastDrafts, portsOf, sayUndo, unfinished, type FilingFilters, type WorkQueue } from "../screens/v6ports";
 import { batchHint, describe as line } from "../screens/v6queue";
 import { searchSections, type Scope } from "../screens/v6search";
-import { viewMemory } from "../screens/v6view";
+import { landOn, liveScope, viewMemory } from "../screens/v6view";
 import { installSampleData } from "../state/sample";
 import { Store } from "../state/store";
 import templates from "../assets/charter-templates.json?raw";
@@ -141,5 +141,16 @@ describe("搜索", () => {
 });
 
 describe("本机视角", () => {
+  it("看得见就不动筛选；范围或联系进度挡住时放宽并留住原来的；失效的不改筛选", () => {
+    const p = portsOf(s), o = s.openObligations.filter((x) => x.due >= s.today).sort((a, b) => a.due.localeCompare(b.due))[0], own = { filters: { group: "", company: "", party: "", range: 365 } as FilingFilters, status: "todo" as const };
+    expect(landOn(p.resolve(o.key, own.filters), own, () => "todo")).toMatchObject({ key: o.key, back: null, scope: own });
+    expect(landOn(p.resolve(o.key, own.filters), own, () => "waiting")).toMatchObject({ key: o.key, back: own, scope: { status: "" } });
+    const far = s.openObligations.find((x) => D.daysBetween(s.today, x.due) > 90)!, near = { ...own, filters: { ...own.filters, range: 90 as const } };
+    expect(landOn(p.resolve(far.key, near.filters), near, () => "todo")).toMatchObject({ key: far.key, back: near, scope: { status: "todo" } });
+    expect(landOn(p.resolve("没有|这件|2026-01-01", own.filters), own, () => "")).toMatchObject({ key: null, back: null, scope: own, miss: { kind: "notFound" } });
+  });
+  it("品牌、公司、中介已经不在时去掉那一项，其余条件保留", () => {
+    expect(liveScope(s, { status: "waiting", filters: { group: "没有", company: "没有", party: "没有", range: 90 } })).toEqual({ status: "waiting", filters: { group: "", company: "", party: "", range: 90 } });
+  });
   it("换档案后不沿用上一份的筛选", () => { const m = viewMemory(s); m.home = { chip: "overdue", query: "x", scroll: 1 }; expect(viewMemory(new Store("/Other")).home).toBeUndefined(); });
 });

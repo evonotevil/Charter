@@ -1,5 +1,6 @@
 // 主窗口外壳：侧栏（品牌切换、五个页面、同步状态与设置）、页面区、弹窗、提示条。移植自 RootView。
 
+import { cmdKey } from "../ui/keys";
 import { showUpdateBadge, subscribeUpdate } from "../services/update";
 import { DemoBanner, TourOverlay } from "./Tour";
 import { isDemo, isTourDemo } from "../state/demo";
@@ -94,7 +95,7 @@ function Sidebar() {
     if (!narrow) setRail((r) => { writeRail(!r); return !r; });
   };
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (!hasActiveModal() && (e.metaKey || e.ctrlKey) && e.key === "\\") { e.preventDefault(); toggle(); } };
+    const k = (e: KeyboardEvent) => { if (!hasActiveModal() && cmdKey(e) && e.key === "\\") { e.preventDefault(); toggle(); } };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [narrow]);
@@ -290,7 +291,7 @@ function useBackNavigation() {
       if (hasActiveModal() || !router.backTarget) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (((e.metaKey || e.ctrlKey) && e.key === "[") || (e.altKey && e.key === "ArrowLeft")) { e.preventDefault(); router.back(); }
+      if ((cmdKey(e) && e.key === "[") || (e.altKey && e.key === "ArrowLeft")) { e.preventDefault(); router.back(); }
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
