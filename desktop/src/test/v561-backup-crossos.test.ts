@@ -14,7 +14,7 @@ describe("5.6.1 Mac 备份在 Windows 上恢复", () => {
   it("Mac 合法、Windows 不能用的名字改名而不是拒绝", () => {
     expect(portableEntryName("files/公司/ACRA\\I220682655.pdf", "windows")).toBe("files/公司/ACRA-I220682655.pdf");
     expect(portableEntryName("files/公司/a:b?.pdf", "windows")).toBe("files/公司/a-b-.pdf");
-    expect(portableEntryName("files/Farlight Pte. Ltd./x.pdf", "windows")).toBe("files/Farlight Pte. Ltd./x.pdf");
+    expect(portableEntryName("files/Farlight Pte. Ltd./x.pdf", "windows")).toBe("files/Farlight Pte. Ltd/x.pdf");
     expect(portableEntryName("files/CON.pdf", "windows")).toBe("files/_CON.pdf");
     expect(portableEntryName("files/公司/ACRA\\I220682655.pdf", "mac")).toBe("files/公司/ACRA\\I220682655.pdf");
   });
@@ -52,7 +52,13 @@ describe("5.6.1 Mac 备份在 Windows 上恢复", () => {
     await restoreBackup(t, await readBackup("/out/b.zip"));
     expect(t.errorMessage).toBeNull();
     const got = t.data.documents.find((x) => x.id === d.id)!;
-    expect(got.filePath).toBe(odd.replace("ACRA\\", "ACRA-"));
+    expect(got.filePath).toBe(odd.replace("Ltd./", "Ltd/").replace("ACRA\\", "ACRA-"));
     expect((await win.stat(t.folder.abs(got.filePath))).exists).toBe(true);
+    const owner = t.company(got.owner.id)!;
+    expect(owner.name).toBe("Yuanlan Group Ltd.");
+    await win.writeText("/out/extra.pdf", "新增");
+    const added = await t.folder.archive("/out/extra.pdf", owner.name, got.owner, "附件");
+    expect(added.split("/").slice(0, -1)).toEqual(got.filePath.split("/").slice(0, -1));
+    expect(await win.readText(t.folder.abs(added))).toBe("新增");
   });
 });

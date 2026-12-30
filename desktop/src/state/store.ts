@@ -142,6 +142,7 @@ export class Store {
   private writeQueue: Promise<void> = Promise.resolve();
   /** 补偿回滚失败后，禁止排队中的旧任务继续写盘，直到明确重新载入档案。 */
   private recoveryRequired = false;
+  private restoringBackup = false;
   /** 快照串行执行，避免启动时每日快照和用户操作在同一秒写进同一目录。 */
   private snapshotQueue: Promise<void> = Promise.resolve();
   private loadGeneration = 0;
@@ -239,9 +240,11 @@ export class Store {
   // MARK: 读写
 
   async changeDataRoot(root: string) {
+    if (this.restoringBackup) { this.setError("正在恢复备份，请完成后再切换数据文件夹。"); return; }
     if (this.isImporting) { this.setError("文件正在归档，请完成后再切换数据文件夹。"); return; }
     // 5.5.5：先把排队中的修改写回旧文件夹；写不成就不切换，免得写进新文件夹
     if (!(await this.ensureSaved("更换数据文件夹"))) return;
+    if (this.restoringBackup) return;
     platform().prefSet("dataRoot", root);
     this.folder = new FolderStore(root);
     await this.load();
@@ -296,6 +299,7 @@ export class Store {
   }
 
   async load(replaced = false) {
+    if (this.restoringBackup && !replaced) return;
     // 先使旧句柄失效。确认目录和创建标记后，才允许已编辑的草稿进入新会话。
     this._filingSession = uuid();
     const gen = ++this.loadGeneration;
@@ -354,6 +358,11 @@ export class Store {
       void this.afterLoad();
     } catch (e) {
       if (gen !== this.loadGeneration) return;
+      // 整包恢复由外层先回滚，再报告最终状态。期间保持加载保护。
+      if (this.restoringBackup) {
+        this.errorMessage = `备份写入后读取失败：${e instanceof Error ? e.message : String(e)}`;
+        return;
+      }
       this.isLoading = false;
       this.setError(`读取数据失败，现有档案已保留并暂停保存。请检查数据文件夹是否可访问，修复后重新载入：${(e instanceof Error ? e.message : String(e))}`);
     }
@@ -371,12 +380,12 @@ export class Store {
 
   /** 回到前台或文件夹有变化时：另一台设备改过数据就重新载入。 */
   async reloadIfChangedElsewhere() {
-    if (this.isLoading || this.isImporting || this.recoveryRequired) return;
+    if (this.isLoading || this.isImporting || this.recoveryRequired || this.restoringBackup) return;
     // 5.5.5：先等本机排队中的保存写完，免得读到写了一半的文件，或载入后又被旧的保存覆盖
     await this.flushWrites();
     if (this.isLoading || this.isImporting || this.recoveryRequired) return;
     const now = await this.folder.modificationDates();
-    if (this.recoveryRequired) return;
+    if (this.recoveryRequired || this.restoringBackup) return;
     const today = D.today();
     const dayChanged = today !== this.today;
     this.today = today;
@@ -387,6 +396,7 @@ export class Store {
 
   /** 把这些集合写回文件夹（按顺序排队，不会交错写入）。 */
   persist(ps: Part[], opts: { inlineRuleSaveID?: string } = {}): Promise<void> {
+    if (this.restoringBackup && this.isLoading) return Promise.resolve();
     if (this.loadFailed) {
       this.setError("数据读取曾失败，已暂停保存以免覆盖原文件。请检查数据文件夹后重新载入。");
       return Promise.resolve();
@@ -469,6 +479,7 @@ export class Store {
 
   /** 修改数据。返回改动过的集合。label 不为空时登记一步撤销。 */
   commit(fn: (d: Draft<Data>) => void, opts: { label?: string; toast?: string; createdFiles?: string[]; inlineRuleSaveID?: string } = {}): { parts: Part[]; undoID?: string } {
+    if (this.restoringBackup && this.isLoading) return { parts: [] };
     const before = this.data;
     const after = produce(before, fn);
     const changed = parts.filter((p) => before[p] !== after[p]);
@@ -2627,6 +2638,23 @@ export class Store {
   }
 
   // MARK: 备份
+
+  /** ZIP 预检可能耗时。只允许原会话进入替换阶段，写盘及回滚期间暂停自动重载和目录切换。 */
+  async withBackupRestore(session: string, run: () => Promise<void>) {
+    const available = () => this.filingSession === session && !this.isImporting && !this.isLoading && !this.restoringBackup;
+    if (!available()) return;
+    if (!this.loadFailed && !(await this.ensureSaved("恢复备份"))) return;
+    if (!available()) return;
+    this.restoringBackup = this.isLoading = true;
+    this.emit();
+    try { await run(); }
+    finally { this.restoringBackup = this.isLoading = false; this.emit(); }
+  }
+
+  requireArchiveRecovery(message: string) {
+    this.recoveryRequired = this.loadFailed = true;
+    this.setError(message);
+  }
 
   /** 同一 Store 的快照排队创建；调用时固定目标文件夹，切换数据根不会串写。 */
   async createSnapshot(reason: string): Promise<DataSnapshot> {

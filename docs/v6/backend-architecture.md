@@ -126,6 +126,17 @@
 3. **校验后切换**　复查源数据是否变化，核对数量、ID、关系、回执、文件内容、模板、日志及提醒归属。转换可重试，验证通过才切换。失败继续使用原目录，禁止混用两个版本写同一目录。若新版本已录入数据，回退前另存新增内容并说明差异。
 4. **恢复兼容**　覆盖旧版明文与加密备份、Mac 与 Windows 名称差异、路径冲突和中断。现有日常快照通常不含全部原件，完整备份也不承诺包含已生成的外发 ZIP 或本机偏好。若增加集合，同步审查读取、持久化、变更检测、快照、备份校验、恢复、清空与撤销。
 
+### 第六批 · 整包恢复
+
+继续使用 `services/backup.ts` 的 `readBackup`、`diffBackup`、`restoreBackup`。备份格式保持 1。备份损坏清单仍按 ZIP 内的原名显示。调用方只在用户确认后恢复，错误通过 `store.errorMessage` 报告。
+
+- **写入前**　`services/restorePlan.ts` 读取记录和模板，核对 ZIP 原始路径、各集合的副本位置及废纸篓原路径。仅忽略已识别的 Finder 辅助文件，包括 `__MACOSX` 内的 AppleDouble 文件和已知位置的 `.DS_Store`。未知根目录、被规范化的异常路径、控制文件重名和越界记录会阻止恢复。预检期间改动档案或切换会话，旧任务停止。
+- **跨系统命名**　`domain/restoreNames.ts` 按目录分配文件名。Windows 替换禁用字符，规避设备保留名，去掉段尾的空格和点。Mac 和 Windows 上遇到同名时预留合法原名，其余加序号。新归档沿用相同的 Windows 目录规则。旧版记录中的 `Ltd.` 目录若在 ZIP 中已经去尾点，且文件可唯一对应，则按磁盘名关联。公司名称、原始文件名、导入来源、备注和历史外发地址保持原文。
+- **废纸篓**　即使已移走的文件在 ZIP 中没有原位置，也把 `originalPath`、嵌套文档或待整理记录与实际副本一起规划。还原时重新检查是否被占用。只在确认副本不存在时清理失去关联的队列和废纸篓记录。
+- **写入中断**　`services/restoreWriter.ts` 先创建“恢复备份前”快照，保留被覆盖的原件，写入前复核目标文件状态。遇到写入或首次读档失败，会按逆序放回旧文件、移除这次新增的文件并重新载入。回滚或重载失败时暂停保存，保留错误与快照。原会话的本机草稿仍按整包替换规则清理，不属于快照内容。
+
+这些测试使用真实 ZIP 和内存文件系统。回滚依赖运行中的进程，无法保证断电、强制退出或多个进程同时写入时自动恢复。仍需在真实 Windows 与 macOS 上复核文件系统行为、加密备份往返和同步盘冲突。
+
 ## 联调与验证
 
 在 `desktop/` 运行下列检查，顺序执行以减少 PDF 测试的资源竞争。
@@ -135,6 +146,7 @@ npm test -- src/test/v6-baseline.test.ts src/test/archivePreflight.test.ts src/t
 npm test -- src/test/{workbench,workQueue,companyShortcuts,globalSearch,workspaceSearch,workspacePerf,draftStorage,filingDraftText}.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/addressChange.test.ts src/test/eventDeadlines.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/packet{Selection,Plan,Protection,Recovery,Output,History}.test.ts --maxWorkers=2 --minWorkers=1
+npm test -- src/test/{backupLifecycle,backupMetadata,backupPlan,backupRollback,restoreNames,fullbackup,v561-backup-crossos}.test.ts --maxWorkers=2 --minWorkers=1
 ./node_modules/.bin/tsc --noEmit
 npm test -- --maxWorkers=2 --minWorkers=1
 ```

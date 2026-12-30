@@ -8,6 +8,7 @@ import type { Day } from "./day";
 import { toJSON } from "./json";
 import type { NodeRef, TemplateLibrary } from "./models";
 import { normLibrary } from "./normalize";
+import { portableSegment } from "./restoreNames";
 
 export const FORMAT_VERSION = 1;
 
@@ -125,24 +126,30 @@ export class FolderStore {
 
   // MARK: 文件
 
+  private ownerDirectory(owner: NodeRef, name: string) {
+    // 新归档与跨平台恢复必须使用同一目录名，原始公司名仍保留在档案中。
+    const segment = portableSegment(safeName(name), this.p.os);
+    if (!segment) throw new Error("公司或人员名称不能用作归档文件夹名。");
+    return owner.kind === "company" ? "files/" + segment : "files/people/" + segment;
+  }
+
   folderFor(owner: NodeRef, name: string) {
-    return owner.kind === "company"
-      ? this.p.join(this.filesDir, safeName(name))
-      : this.p.join(this.filesDir, "people", safeName(name));
+    return this.abs(this.ownerDirectory(owner, name));
   }
 
   /** 把外部文件复制进数据文件夹，按“公司名_类型_签发日”命名，返回相对路径（用 / 分隔，两个系统通用）。 */
   async archive(source: string, ownerName: string, owner: NodeRef, typeName: string, issued?: Day): Promise<string> {
-    const dir = this.folderFor(owner, ownerName);
+    const relative = this.ownerDirectory(owner, ownerName);
+    const dir = this.abs(relative);
     await this.p.mkdirs(dir);
     const ext = (extname(source) || "pdf").toLowerCase();
-    const base = safeName([ownerName, typeName, issued ?? "未注明日期"].join("_"));
+    const base = portableSegment(safeName([ownerName, typeName, issued ?? "未注明日期"].join("_")), this.p.os);
+    if (!base) throw new Error("文件名无效，无法归档。");
     let file = `${base}.${ext}`;
     let n = 2;
     while ((await this.p.stat(this.p.join(dir, file))).exists) { file = `${base} (${n}).${ext}`; n++; }
     await this.p.copyFile(source, this.p.join(dir, file));
-    const rel = ["files", ...(owner.kind === "person" ? ["people"] : []), safeName(ownerName), file];
-    return rel.join("/");
+    return relative + "/" + file;
   }
 }
 

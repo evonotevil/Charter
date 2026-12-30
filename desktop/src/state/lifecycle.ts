@@ -41,7 +41,8 @@ export function deletionImpact(s: Store, docs: Document[]): Impact {
 
 async function moveInto(s: Store, rel: string, entryID: string): Promise<string> {
   const p = platform();
-  const dest = `trash/${entryID}/${basename(rel)}`;
+  // 档案相对路径只用 / 分隔，Mac 原件名里的反斜杠是字面字符。
+  const dest = `trash/${entryID}/${rel.slice(rel.lastIndexOf("/") + 1)}`;
   await p.mkdirs(s.folder.abs(`trash/${entryID}`));
   const from = s.folder.abs(rel);
   if ((await p.stat(from)).exists) await p.moveFile(from, s.folder.abs(dest));
@@ -50,7 +51,8 @@ async function moveInto(s: Store, rel: string, entryID: string): Promise<string>
 async function freePath(rel: string, s: Store): Promise<string> {
   const p = platform();
   if (!(await p.stat(s.folder.abs(rel))).exists) return rel;
-  const dot = rel.lastIndexOf("."), stem = dot > 0 ? rel.slice(0, dot) : rel, ext = dot > 0 ? rel.slice(dot) : "";
+  const dot = rel.lastIndexOf("."), hasExtension = dot > rel.lastIndexOf("/") + 1;
+  const stem = hasExtension ? rel.slice(0, dot) : rel, ext = hasExtension ? rel.slice(dot) : "";
   for (let n = 2; ; n++) { const r = `${stem} (${n})${ext}`; if (!(await p.stat(s.folder.abs(r))).exists) return r; }
 }
 
