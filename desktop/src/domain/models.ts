@@ -491,8 +491,21 @@ export interface PacketWatermark {
   stripMeta: boolean;
 }
 
+/** 6.0：仅记录实际放入的文件和处理结果，不在清单中另存原件路径、正文或人员姓名。 */
+export interface PacketMaterial {
+  documentID: string;
+  sourceSHA256: string;
+  watermarked: boolean;
+  cleaned: boolean;
+  flattened: boolean;
+  converted: boolean;
+  exception?: "skipped" | "unsupported" | "encrypted" | "signed" | "failed";
+}
+
 /** 5.5：材料包发送记录。每次生成材料包记一条。 */
 export interface SendRecord {
+  /** 旧记录没有逐份明细，无法据此比较文件版本。 */
+  materials?: PacketMaterial[];
   /** beta.10：导出 ≠ 发送。用户确认真的发出去后才记发送日期。 */
   sentOn?: Day;
   /** 5.5.5：当次是否清除文件信息（与水印无关）。 */

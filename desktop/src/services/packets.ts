@@ -2,7 +2,8 @@
 
 import * as D from "../domain/day";
 import { sha256Bytes } from "./hash";
-import { type ArchiveItem, type Company, type Document, type PacketTemplate, type PacketWatermark, type Party, archiveStateLabel, isNotApplicable, ref, stateNeedsAttention, latinPad, latinPadEnd, latinPadStart } from "../domain/models";
+import { writeNewPacketZip } from "./packetOutput";
+import { type ArchiveItem, type Company, type Document, type PacketMaterial, type PacketTemplate, type PacketWatermark, type Party, archiveStateLabel, isNotApplicable, ref, stateNeedsAttention, latinPad, latinPadEnd, latinPadStart } from "../domain/models";
 import { type Obligation, expiryLabel, expiryOf, obligationStatus, reminderDays, reminderLocalDateTime } from "../domain/engine";
 import { filingCalendarEvent, remindersEnabled, systemCalendarOwnsReminders } from "./calendarSync";
 import { handoffText, messageText } from "../domain/filingText";
@@ -69,39 +70,46 @@ export function packetExtraItem(doc: Document, c: Company, s: Store, label: stri
   return { category: s.docType(doc.typeID)?.category ?? "其他", ownerName: c.name, isPersonal: false, document: doc, included: true, extra: true, label };
 }
 
+export function packetProblem(doc: Document | undefined, t: PacketTemplate, s: Store): string | undefined {
+  if (!doc) return "还没有这份文件";
+  const f = s.freshness(doc);
+  if (f.kind === "fileMissing") return "源文件不可用";
+  if (f.kind === "expired") return `已过期 ${f.days} 天`;
+  if (f.kind === "needsUpdate") return "信息有变更，需要重开";
+  if (t.maxAgeMonths && s.docType(doc.typeID)?.validity === "monthsAfterIssue") {
+    if (!doc.issueDate) return `未注明签发日期，无法确认是否在 ${t.maxAgeMonths} 个月内`;
+    if (D.addMonths(doc.issueDate, t.maxAgeMonths) < s.today) return `签发已超过 ${t.maxAgeMonths} 个月`;
+  }
+  return undefined;
+}
+
 export function packetItems(t: PacketTemplate, c: Company, s: Store): PacketItem[] {
   const skipped = new Set(packetSkipped(t, c, s).map((x) => x.category));
   const out: PacketItem[] = [];
   const docs = s.ownedDocuments(ref("company", c.id));
   const archive = s.archive(c);
-  const check = (doc?: Document): string | undefined => {
-    if (!doc) return "还没有这份文件";
-    const f = s.freshness(doc);
-    if (f.kind === "expired") return `已过期 ${f.days} 天`;
-    if (f.kind === "needsUpdate") return "信息有变更，需要重开";
-    if (t.maxAgeMonths && s.docType(doc.typeID)?.validity === "monthsAfterIssue") {
-      if (!doc.issueDate) return `未注明签发日期，无法确认是否在 ${t.maxAgeMonths} 个月内`;
-      if (D.addMonths(doc.issueDate, t.maxAgeMonths) < s.today) return `签发已超过 ${t.maxAgeMonths} 个月`;
-    }
-    return undefined;
-  };
   const maxAgeOf = (doc?: Document) => (doc && s.docType(doc.typeID)?.validity === "monthsAfterIssue" ? t.maxAgeMonths : undefined);
+  // 档案列表将缺源、过期项排在前面。准备外发时优先选同类中符合模板要求的现行件。
+  const pick = (all: Document[], category: string) => {
+    const matches = all.filter(d => s.docType(d.typeID)?.category === category);
+    return matches.find(d => !packetProblem(d, t, s)) ?? matches[0];
+  };
   for (const cat of t.categories) {
     if (skipped.has(cat)) continue;
-    const doc = docs.find((d) => s.docType(d.typeID)?.category === cat);
+    const doc = pick(docs, cat);
     let problem: string | undefined;
     if (!doc) {
       const marked = archive.filter((a) => a.type?.category === cat && a.state.kind === "marked");
-      problem = marked.length ? marked.map((a) => `${a.type?.name ?? "条目"}：${archiveStateLabel(a.state)}${a.note ? `，${a.note}` : ""}`).join("；") : "还没有这份文件";
-    } else problem = check(doc);
+      problem = marked.length ? marked.map((a) => `${a.type?.name ?? "条目"}：${archiveStateLabel(a.state)}`).join("；") : "还没有这份文件";
+    } else problem = packetProblem(doc, t, s);
     out.push({ category: cat, ownerName: c.name, isPersonal: false, document: doc, problem, included: !!doc && !problem, maxAgeMonths: maxAgeOf(doc) });
   }
   if (t.includeDirectorsPassports) {
     const seen = new Set<string>();
     for (const p of s.directors(c.id)) {
       if (seen.has(p.id)) continue; seen.add(p.id);
-      const doc = s.ownedDocuments(ref("person", p.id)).find((d) => s.docType(d.typeID)?.category === "护照");
-      const problem = check(doc);
+      const doc = pick(s.ownedDocuments(ref("person", p.id)), "护照");
+      const problem = packetProblem(doc, t, s);
       out.push({ category: "护照", ownerName: p.name, ownerID: p.id, isPersonal: true, document: doc, problem, included: !!doc && !problem, maxAgeMonths: maxAgeOf(doc) });
     }
   }
@@ -117,6 +125,9 @@ export interface PacketWatermarkRun {
   recipient: string;
 }
 export interface BuildOptions {
+  /** 6.0 审阅入口提供的环境与选件校验。该路径只新建 ZIP，所有纳入项必有摘要。 */
+  reviewGuard?: () => void;
+  checkArchive?: () => Promise<void>;
   watermark?: PacketWatermarkRun;
   /** 选文件时核实的内容摘要，用于确认导出的字节就是本次审阅的版本。 */
   reviewed?: Record<string, string>;
@@ -138,7 +149,7 @@ export interface BuildOptions {
 }
 
 /** 每份文件能否加水印，以及原因。 */
-export type WMEligibility = { ok: true; signed?: true; sha256?: string } | { ok: false; reason: "other" | "encrypted" | "missing"; label: string; sha256?: string };
+export type WMEligibility = { ok: true; signed?: true; sha256?: string } | { ok: false; reason: "other" | "encrypted" | "missing"; label: string; signed?: true; sha256?: string };
 export async function wmEligibility(item: PacketItem, s: Store, reviewBytes = false): Promise<WMEligibility> {
   if (!item.document) return { ok: false, reason: "missing", label: "还没有这份文件" };
   const src = s.fileURL(item.document);
@@ -151,7 +162,7 @@ export async function wmEligibility(item: PacketItem, s: Store, reviewBytes = fa
     if (k === "other") return { ok: false, reason: "other", label: "无法加水印", sha256 };
     if (k === "pdf") {
       const info = inspectPDF(bytes);
-      if (info.encrypted) return { ok: false, reason: "encrypted", label: "已加密", sha256 };
+      if (info.encrypted) return { ok: false, reason: "encrypted", label: "已加密", sha256, ...(info.signed && { signed: true }) };
       if (info.signed) return { ok: true, signed: true, sha256 };
     }
     return { ok: true, sha256 };
@@ -176,6 +187,7 @@ export function wmContext(item: PacketItem, t: PacketTemplate, c: Company, s: St
 
 /** 5.5.5：生成服务返回的实际结果；完成页、发送说明、发送记录都以它为准。 */
 export interface PacketResult {
+  recordID: string;
   path: string;
   files: number;
   watermarked: number;
@@ -193,15 +205,35 @@ export class PacketFailuresError extends Error {
   constructor(public failures: PacketFailure[]) { super(`${failures.length} 份文件没能处理`); this.name = "PacketFailuresError"; }
 }
 
+export class EmptyPacketError extends Error {}
+/** ZIP 已经发布，此时不应自动再生成一份。 */
+export class PacketPublishedError extends Error {
+  constructor(readonly path: string) { super("文件包已生成，导出记录未能确认。"); }
+}
+
 export async function buildPacket(items: PacketItem[], t: PacketTemplate, c: Company, s: Store, opts: BuildOptions = {}): Promise<PacketResult> {
   const p = platform();
-  const { watermark: run, signal, onProgress, onItem } = opts;
-  const abort = () => { if (signal?.aborted) throw new DOMException("已取消", "AbortError"); };
+  const { watermark: run, signal, onProgress, onItem, reviewGuard } = opts;
+  const folder = s.folder, session = s.filingSession, day = s.today;
+  const check = () => {
+    reviewGuard?.();
+    if (folder !== s.folder || session !== s.filingSession || day !== s.today || s.isLoading || s.loadFailed)
+      throw new PacketSourceChangedError(c.name);
+  };
+  const abort = () => {
+    if (signal?.aborted) throw new DOMException("已取消", "AbortError");
+    check();
+  };
+  abort();
   // 记录在、但文件不在数据文件夹里（比如另一台电脑还没同步过来）：不让整包失败，算作缺件并注明原因。
   const lost = new Set<string>();
   const lostTitles: string[] = [];
-  for (const i of packetIncluded(items)) if (!(await p.stat(s.fileURL(i.document!))).exists) {
+  for (const i of packetIncluded(items)) {
+    abort();
     const id = packetItemID(i), title = packetItemTitle(i, s.docType(i.document!.typeID)?.name);
+    if (reviewGuard && !opts.reviewed?.[id]) throw new PacketSourceChangedError(title);
+    const stat = await p.stat(folder.abs(i.document!.filePath));
+    if (stat.exists && !stat.error && !stat.isDir) continue;
     if (opts.reviewed?.[id]) throw new PacketSourceChangedError(title);
     lost.add(id); lostTitles.push(title);
   }
@@ -213,27 +245,33 @@ export async function buildPacket(items: PacketItem[], t: PacketTemplate, c: Com
   type Done = {
     item: PacketItem; title: string; fileName: string; data: Uint8Array;
     marked: boolean; cleaned: boolean; flattened: boolean; note: string;
-    failure?: PacketFailure; omit: boolean;
+    failure?: PacketFailure; omit: boolean; material?: PacketMaterial;
   };
   const one = async (i: number, item: PacketItem): Promise<Done> => {
     abort();
     const doc = item.document!;
     const title = packetItemTitle(item, s.docType(doc.typeID)?.name);
-    const src = s.fileURL(doc);
+    const src = folder.abs(doc.filePath);
     let ext = extname(src) || "pdf";
-    let data = await p.readBytes(src);
-    const expected = opts.reviewed?.[packetItemID(item)];
+    const id = packetItemID(item), expected = opts.reviewed?.[id];
+    const dataRead = await p.readBytes(src).catch(e => { if (expected) throw new PacketSourceChangedError(title); throw e; });
+    let data = dataRead;
     if (expected && await sha256Bytes(data) !== expected) throw new PacketSourceChangedError(title);
+    abort();
     const kind = kindOf(src);
-    const want = !!wm && !wm.skip.includes(packetItemID(item)) && !wm.skip.includes(legacyPacketItemID(item));
+    // 审阅入口已把旧设置解析为本次逐项 ID。临时件不得继承同类模板件的签名保护或跳过决定。
+    const want = !!wm && !wm.skip.includes(id) && (!!reviewGuard || !wm.skip.includes(legacyPacketItemID(item)));
     const info = kind === "pdf" ? inspectPDF(data) : undefined;
-    let marked = false, cleaned = false, flattened = false;
-    let failure: PacketFailure | undefined, omit = false;
+    let marked = false, cleaned = false, flattened = false, converted = false;
+    // 新计划的逐项决定绑定刚才复核过的原件，重试时不会因某次转换偶然成功而改变取舍。
+    const choice = reviewGuard ? opts.failed?.[id] : undefined;
+    let failure: PacketFailure | undefined, omit = choice === "omit";
     const notes: string[] = [];
+    if (choice === "asis") notes.push("处理失败，经确认原样放入");
 
     onItem?.(i, "run", "");
     const canProcess = kind !== "other" && !info?.encrypted && !(info?.signed && !want);
-    if (canProcess && (want || strip)) {
+    if (!choice && canProcess && (want || strip)) {
       const text = want ? resolveText(wm!.settings, wmContext(item, t, c, s, recipient)) : "";
       if (want && !text) throw new Error(emptyWatermarkMessage);
       try {
@@ -251,7 +289,7 @@ export async function buildPacket(items: PacketItem[], t: PacketTemplate, c: Com
           ext = image.ext;
         }
         marked = want && !!text;
-        cleaned = strip;
+        cleaned = strip || flattened;
       } catch (e) {
         if (signal?.aborted) throw e;
         const reason = kind === "pdf" ? "PDF 无法读取" : "图片无法读取";
@@ -273,27 +311,54 @@ export async function buildPacket(items: PacketItem[], t: PacketTemplate, c: Com
     if (item.maxAgeMonths !== undefined) notes.push(recencyText(item));
     if (item.problem) notes.push(item.problem);
     // rc.10（P1-5）：图片也输出成 PDF（每份材料一个可打开的 PDF）
-    if (kind === "image" && !omit && !failure) {
-      try { data = await imageToPDF(data, ext); ext = "pdf"; notes.push("图片已转为 PDF"); }
-      catch { if (!signal?.aborted) notes.push("图片无法转为 PDF，原样放入"); }
+    if (kind === "image" && !choice && !omit && !failure) {
+      try { data = await imageToPDF(data, ext); converted = true; ext = "pdf"; notes.push("图片已转为 PDF"); }
+      catch {
+        abort();
+        if (reviewGuard) failure = { id, title, reason: "图片无法转为 PDF" };
+        else notes.push("图片无法转为 PDF，原样放入");
+      }
     }
+    abort();
+    const exception: PacketMaterial["exception"] = choice ? "failed" : info?.encrypted ? "encrypted" :
+      info?.signed && !marked ? "signed" : kind === "other" ? "unsupported" : wm && !marked ? "skipped" : undefined;
+    const material = reviewGuard && expected ? { documentID: doc.id, sourceSHA256: expected, watermarked: marked,
+      cleaned, flattened, converted, exception } : undefined;
     onItem?.(i, "done", omit ? "未放入" : marked ? "已加水印" : cleaned ? "已清除文件信息" : "原样放入");
-    return { item, title, fileName: `${safeName(title)}.${ext}`, data, marked, cleaned, flattened, note: notes.join(" · "), failure, omit };
+    return { item, title, fileName: `${safeName(title)}.${ext}`, data, marked, cleaned, flattened, note: notes.join(" · "), failure, omit, material };
   };
   // 两份并行：读写和 PDF 处理交错，整体更快；结果按清单顺序装入。
   const results: Done[] = new Array(included.length);
   let next = 0, finished = 0;
   onProgress?.(0, included.length + 1, included[0] ? packetItemTitle(included[0]) : "目录");
-  const worker = async () => { while (next < included.length) { const i = next++; results[i] = await one(i, included[i]); finished++; onProgress?.(finished, included.length + 1, included[next] ? packetItemTitle(included[next]) : "目录"); } };
-  await Promise.all([worker(), worker()]);
+  const worker = async () => {
+    while (next < included.length) {
+      const i = next++;
+      try {
+        results[i] = await one(i, included[i]);
+        onProgress?.(++finished, included.length + 1, included[next] ? packetItemTitle(included[next]) : "目录");
+      } catch (e) {
+        next = included.length;
+        throw e;
+      }
+    }
+  };
+  // 任一任务失败也等另一份结束，防止重试收到上一次的进度或读到混用的选项。
+  const workers = await Promise.allSettled([worker(), worker()]);
+  for (const w of workers) if (w.status === "rejected") throw w.reason;
+  abort();
   const failures = results.flatMap((r) => (r.failure ? [r.failure] : []));
   if (failures.length) throw new PacketFailuresError(failures);
-  const omittedTitles = results.filter((r) => r.omit).map((r) => r.title);
+  const omitted = results.filter(r => r.omit);
+  const omittedTitles = omitted.map(r => r.title);
   const kept = results.filter((r) => !r.omit);
-  const missingTitle = (item: PacketItem) => packetItemTitle(item, item.document ? s.docType(item.document.typeID)?.name : undefined);
+  if (reviewGuard && !kept.length) throw new EmptyPacketError("没有可放入的文件。");
+  // 未随包发送的个人证件不在对外目录中披露姓名。
+  const missingTitle = (item: PacketItem) => reviewGuard && item.isPersonal ? item.category :
+    packetItemTitle(item, item.document ? s.docType(item.document.typeID)?.name : undefined);
   const missingMaterials = [
     ...missing.map((item) => ({ title: missingTitle(item), reason: packetReason(item) })),
-    ...omittedTitles.map((title) => ({ title, reason: "处理失败，未放入" })),
+    ...omitted.map(({ item }) => ({ title: missingTitle(item), reason: "处理失败，未放入" })),
   ];
   const done = missingMaterials.length === 0;
   const finalBase = packetBaseName(c, t, s, done, wm ? recipient : undefined);
@@ -325,19 +390,29 @@ export async function buildPacket(items: PacketItem[], t: PacketTemplate, c: Com
   abort();
   const zip = await writeZip(entries, (a, b) => onProgress?.(included.length, included.length + 1, `压缩 ${a} / ${b}`));
   abort();
+  if (opts.checkArchive) { await opts.checkArchive(); abort(); }
   let out: string;
-  if (opts.outPath) { await p.writeBytes(opts.outPath, zip); out = opts.outPath; }
-  else out = await writeUnique(opts.outDir ?? s.folder.packetsDir, safeName(opts.outName?.replace(/\.zip$/i, "").trim() || finalBase), "zip", zip);
-  // beta.14：写完后若已取消，删掉文件，不留发送记录
-  if (signal?.aborted) { await p.removeFile(out).catch(() => {}); abort(); }
-  // 发送记录
-  s.commit((d) => {
-    d.sends.unshift({ id: crypto.randomUUID(), companyID: c.id, at: new Date().toISOString(), day: s.today, packetID: t.id, packetName: t.name, recipient,
-      watermarkText: sample, files: kept.length, watermarked, flattened: kept.some((r) => r.flattened), missing: missingMaterials.length, path: out,
-      watermark: wm ? structuredClone(wm) : undefined, stripMeta: strip });
-    if (d.sends.length > 500) d.sends.length = 500;
-  });
-  return { includedItemIDs: kept.map((r) => packetItemID(r.item)), missingMaterials, path: out, files: kept.length, watermarked, missing: missingMaterials.length, complete: done, missingTitles: missing.map(missingTitle), lostTitles, omittedTitles };
+  const base = opts.outName?.replace(/\.zip$/i, "").trim() || finalBase;
+  if (reviewGuard) out = await writeNewPacketZip(opts.outDir ?? folder.packetsDir, base, zip, abort);
+  else if (opts.outPath) { await p.writeBytes(opts.outPath, zip); out = opts.outPath; }
+  else out = await writeUnique(opts.outDir ?? folder.packetsDir, safeName(base), "zip", zip);
+  // 明确覆盖的旧入口写完后不再删除目标。新计划在发布函数内完成最后一次取消检查。
+  if (!reviewGuard && !opts.outPath && signal?.aborted) { await p.removeFile(out).catch(() => {}); abort(); }
+  let recordID: string;
+  try {
+    // 大包复制期间同步盘可能已写入另一条历史，不能直接覆盖。
+    if (opts.checkArchive) await opts.checkArchive();
+    check();
+    recordID = crypto.randomUUID();
+    s.commit((d) => {
+      d.sends.unshift({ id: recordID, companyID: c.id, at: new Date().toISOString(), day, packetID: t.id, packetName: t.name, recipient,
+        ...(reviewGuard ? { materials: kept.map(r => r.material!) } : {}),
+        watermarkText: sample, files: kept.length, watermarked, flattened: kept.some((r) => r.flattened), missing: missingMaterials.length, path: out,
+        watermark: wm ? structuredClone(wm) : undefined, stripMeta: strip });
+      if (d.sends.length > 500) d.sends.length = 500;
+    });
+  } catch { throw new PacketPublishedError(out); }
+  return { recordID, includedItemIDs: kept.map((r) => packetItemID(r.item)), missingMaterials, path: out, files: kept.length, watermarked, missing: missingMaterials.length, complete: done, missingTitles: missing.map(missingTitle), lostTitles, omittedTitles };
 }
 
 // MARK: 全部材料

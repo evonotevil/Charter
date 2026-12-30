@@ -1,6 +1,6 @@
 # Charter 6.0 后端架构草案
 
-基于 5.6.1 的 `main@893ea23a3865270aaa8aad84d38954935c14a447`。业务层已有第一批实现，保留现有档案格式。以下调用供原型联调参考，前端交互和公共接口待 Claude 首轮反馈后共同确定。
+基于 5.6.1 的 `main@893ea23a3865270aaa8aad84d38954935c14a447`。业务层已实现申报定位、联络草稿、地址变更和文件包导出。保留现有档案版本，新增可选的文件包明细。以下调用供原型联调参考，前端交互和公共接口待双方共同确定。
 
 ## 已实现的业务逻辑
 
@@ -38,6 +38,27 @@
 保存结果的 `await saved.undo()` 只撤回该条记录、地址和本次新增的文件标记。若已有对应申报记录、地址被再次改动或相关文件有后续编辑，撤销会停止。地址提交和撤销成功后，旧版撤销栈中涉及相同数据集合的快照会失效，避免旧快照覆盖新资料。保留无关集合的撤销步骤。
 
 以上保护适用于单个 Store 的串行保存。外部变化按文件修改时间识别，关联依据核查归属、版本和文件元数据。未对原件逐字节验证，也不保证跨设备同时写入或进程意外退出时的原子性。
+
+## 准备外发文件包
+
+业务入口是 `src/services/packetPlan.ts` 的 `preparePacketExport`。当前页面仍直接调用旧的 `buildPacket`，编辑水印时还会自动写回模板。联调时请移除这段延迟保存，让公司页与快捷键打开同一份准备流程。全部档案导出 `exportAll` 单独保留。
+
+1. **准备**　调用 `await preparePacketExport(store, { session, companyID, templateID, recipient, watermark }, signal)`。保留打开时的 `store.filingSession`。省略水印设置时读取用途默认值。临时增选、排除、主动放入不符合时效要求的材料分别用 `extraDocumentIDs`、`excludeDocumentIDs`、`includeDocumentIDs`。只可增选本公司现行文件。个人证件限模板所列在任董事的护照。
+2. **审阅**　`ready` 返回只读的 `preview` 和两项操作。显示接收方、`files` 中的实际水印文字、清除信息计划、签名标记、例外和缺件原因。`skipped` 是不适用的类别。修改输入后重新准备，旧确认不能沿用。默认保留签名。若要修改带签名的副本，传入 `markSignedDocumentIDs` 重新审阅并确认签名失效。加密 PDF 只可原样放入。签名与加密标记用现有字节扫描识别，未验证证书或签名有效性。
+3. **对比**　可用 `compareWithRecordID` 指定历史记录。预览的 `comparison` 按文件 ID 列出预计增减、源内容变化、处理标记变化和接收方变化。生成后可用 `src/domain/packetHistory.ts` 的 `comparePacketHistory(previous, current)` 核对两次实际结果。比较限同一公司与用途，旧记录缺明细时返回 `unavailable`。处理标记不包含水印具体文字和排版，不能据此认定成品相同。对比不会自动排除未变化的文件。
+4. **生成**　调用 `await plan.generate({ acknowledged, outDir, outName, signal, onProgress, onItem })`。只把用户已核对的 `preview.risks` 标识放进 `acknowledged`，包括部分包、个人证件、时效例外、签名失效、未加水印和未清除信息。`needsReview` 返回仍待确认的项。默认输出到档案的文件包目录，重名自动另取文件名。只有 `generated` 表示 ZIP 与导出记录均已保存，`result.recordID` 可定位该记录。用户另行确认实际发送后再调用 `store.markPacketSent(recordID)`。
+5. **保存默认值**　仅在用户明确选择时调用 `await plan.saveDefaults({ watermark: true, addCategories })`。可分别选择水印设置或 `preview.extraCategories` 中的类别，保留原模板的水印跳过项。本次接收方、选件 ID 和处理例外不会自动写入模板。自定义水印文字属于设置。修改模板后应重新准备。若返回 `saveFailed`，内存中已有改动，先用 `store.retrySave()` 处理。
+
+| 返回状态 | 联调处理 |
+|---|---|
+| `invalid`、`sourceMismatch` | 展示输入问题。已有归档摘要与实读原件不符时，按返回的文件 ID 核查原件与归档版本 |
+| `changed`、`sessionMismatch`、`unavailable` | 资料、原件内容、日期或档案会话已变化，或存在未保存内容及外部同步差异。先核对当前档案，再准备新计划 |
+| `processingFailed` | 尚未写出文件。逐项展示 `failures`，用清单项 ID 传入 `failed`，值为 `"omit"` 或 `"asis"`，带上原审阅确认重试。未明确选择时不能原样放行 |
+| `empty`、`busy`、`alreadyGenerated` | 没有可放入的材料、正在处理、此计划已生成。不能重复出包 |
+| `cancelled`、`failed`、`cleanupFailed` | 取消或失败后可核对并重试。清理失败时显示 `path`，先核查残留文件 |
+| `historyUnconfirmed` | ZIP 已写出，显示 `path`，不要再生成。若当前会话的 `store.unsaved` 包含 `sends`，可重试保存。若发生外部改写或会话切换，先核查原档案和导出记录 |
+
+审阅在当前会话的内存中完成，原样导出也核对实际读取的 SHA-256。新入口只给实际纳入的材料写可选的 `SendRecord.materials`，包含文件 ID、源摘要、处理标记和例外。原有记录仍包含接收方、输出位置和水印摘要。ZIP 与记录分开写入。外部变动按集合文件的修改时间检查，不保证跨设备同时写入或进程退出时的原子性。尚未接入页面、跨重启恢复或自动生成增量包。
 
 ## 第一批联调
 
@@ -98,6 +119,7 @@
 ```sh
 npm test -- src/test/v6-baseline.test.ts src/test/archivePreflight.test.ts src/test/filing{Target,FollowUp,Contacts,Text,Drafts}.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/addressChange.test.ts src/test/eventDeadlines.test.ts --maxWorkers=2 --minWorkers=1
+npm test -- src/test/packet{Selection,Plan,Protection,Recovery,Output,History}.test.ts --maxWorkers=2 --minWorkers=1
 ./node_modules/.bin/tsc --noEmit
 npm test -- --maxWorkers=2 --minWorkers=1
 ```

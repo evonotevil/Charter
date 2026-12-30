@@ -1745,6 +1745,18 @@ export class Store {
     }, { label: "未来变更生效" });
     return due.length;
   }
+  /** 只读检查。同步盘变动后须重载再审阅，不能用旧快照写回外发记录或用途模板。 */
+  async packetDataCurrent() {
+    const folder = this.folder, session = this.filingSession;
+    await this.flushWrites();
+    const files = ["companies", "people", "appointments", "documents", "templates", "sends"];
+    try {
+      const dates = await folder.modificationDates();
+      return folder === this.folder && session === this.filingSession && !this.loadFailed && !this.isLoading && !this.isImporting
+        && !this.unsaved.size && files.every(name => dates[name] === this.lastLoaded[name]);
+    } catch { return false; }
+  }
+
   /** beta.10：文件包导出后，用户确认已经发出去。 */
   markPacketSent(id: string, day: Day = this.today) {
     this.commit((d) => { const r = d.sends.find((x) => x.id === id); if (r) r.sentOn = day; }, { label: "标为已发送" });
