@@ -11,6 +11,8 @@ import { CompanyEditor } from "./Editors";
 import { RelationSheet } from "./Groups";
 import { ImportView } from "./Import";
 import { ChainQuery, QuickSearch } from "./Query";
+import { V6Search } from "./V6Search";
+import { v6On } from "./v6view";
 import { DocumentSheet, ExportSheet, PacketView } from "./Packet";
 import { NewCompanySheet } from "./NewCompany";
 
@@ -33,7 +35,7 @@ export function SheetHost() {
     case "companyItems": return <CompanyItemsSheet key={key} companyID={s.companyID} onClose={close} />;
     case "trashDocs": return <TrashConfirmSheet key={key} ids={s.ids} onClose={close} />;
     case "scope": return <ScopeSheet key={key} kind={s.ownerKind} owners={s.owners} onClose={close} />;
-    case "quickSearch": return <QuickSearch key={key} onClose={close} />;
+    case "quickSearch": return v6On() ? <V6Search key={key} onClose={close} /> : <QuickSearch key={key} onClose={close} />;
     case "chainQuery": return <ChainQuery key={key} from={s.from} to={s.to} onClose={close} />;
     case "exportAll": return <ExportSheet key={key} companyID={s.companyID} onClose={close} />;
     case "importFiles": return <ImportView key={key} paths={s.paths} resume={false} context={router.importContext} onClose={close} />;
