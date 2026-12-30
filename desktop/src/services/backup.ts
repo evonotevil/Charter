@@ -322,14 +322,14 @@ export async function restoreBackup(s: Store, b: OpenedBackup) {
       await p.writeBytes(dest, await e.async("uint8array"));
     }
   } catch (e) {
+    await s.load(true);
     s.setError(`恢复没有完成：${(e instanceof Error ? e.message : String(e))}。可以在“备份与配置”里用“恢复备份前”的快照回到原来的状态。`);
-    await s.load();
     return;
   }
-  await s.load();
+  await s.load(true);
   if (s.loadFailed) {
     // 5.5.5：载入失败就回到恢复前，不显示成功
-    if (snap) { try { await restoreSnapshot(snap, f); await s.load(); } catch { /* 下面报错 */ } }
+    if (snap) { try { await restoreSnapshot(snap, f); await s.load(true); } catch { /* 下面报错 */ } }
     s.setError("备份写入后无法载入，已回到恢复前的状态。这份备份可能来自不兼容的版本或已损坏。");
     return;
   }

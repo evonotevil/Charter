@@ -4,11 +4,15 @@ const pairs = "遠远瀾澜國国際际貿贸灣湾華华東东業业資资產�
 const t2s = new Map<string, string>(), s2t = new Map<string, string>();
 for (let i = 0; i + 1 < pairs.length; i += 2) { t2s.set(pairs[i], pairs[i + 1]); if (!s2t.has(pairs[i + 1])) s2t.set(pairs[i + 1], pairs[i]); }
 
+const traditional = new RegExp("[" + [...t2s.keys()].join("") + "]", "g");
+const simplified = new RegExp("[" + [...s2t.keys()].join("") + "]", "g");
+
 export function searchForms(value: string): Set<string> {
   const base = value.trim().normalize("NFKC").toLowerCase();
   if (!base) return new Set();
-  const simp = [...base].map((c) => t2s.get(c) ?? c).join("");
-  const trad = [...base].map((c) => s2t.get(c) ?? c).join("");
+  if (/^[\x00-\x7f]+$/.test(base)) return new Set([base]);
+  const simp = base.replace(traditional, c => t2s.get(c)!);
+  const trad = base.replace(simplified, c => s2t.get(c)!);
   return new Set([base, simp, trad]);
 }
 

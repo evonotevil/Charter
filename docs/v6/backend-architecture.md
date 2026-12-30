@@ -1,6 +1,6 @@
 # Charter 6.0 后端架构草案
 
-基于 5.6.1 的 `main@893ea23a3865270aaa8aad84d38954935c14a447`。业务层已实现申报定位、联络草稿、地址变更和文件包导出。保留现有档案版本，新增可选的文件包明细。以下调用供原型联调参考，前端交互和公共接口待双方共同确定。
+基于 5.6.1 的 `main@893ea23a3865270aaa8aad84d38954935c14a447`。业务层已实现申报定位、联络草稿、地址变更、文件包导出、工作台和全局搜索。保留现有档案版本，新增可选的文件包明细。以下调用供原型联调参考，前端交互和公共接口待双方共同确定。
 
 ## 已实现的业务逻辑
 
@@ -14,12 +14,26 @@
 尚未接入页面，不执行迁移。新接口使用 `store.filingDrafts`。旧页面的 `store.draft`、`store.confirmSent` 仍供旧交互使用，不能用来自动保存编辑内容。
 
 1. **分组**　`groupFilingContacts(store, keys)` 按当前经办方 ID 和联络目的拆分明确选中的申报。未分配和已不在当期的键列入 `excluded`。同名中介仍分开。暂用中介的主联系人，是否支持另选对接人待确认。
-2. **起草和恢复**　从选择事项时保留的 `session` 和完整键创建请求。调用 `store.filingDrafts.open({ session, keys, purpose, channel })`，一次只接收一组。目的为 `handoff` 或 `followUp`，渠道为 `email` 或 `message`。同一组重新排序不新建草稿。`list(session)` 返回当前草稿的请求索引。
-3. **编辑和复核**　`save(draft, text)` 只在内存保存正文。后续操作请使用返回的最新版 `draft`。遇到 `needsReview` 时保留手写正文，展示 `changes` 和最新依据 `current`。用户核对后传 `save(draft, text, current)`。再次变化会继续要求核对。`blocked` 禁止复制和确认，允许取回已有正文。`conflict` 表示该版本已被修改或丢弃，旧编辑器应保留自己的输入。用户明确丢弃时调用 `discard(draft)`。
+2. **起草和恢复**　从选择事项时保留的 `session` 和完整键创建请求。调用 `store.filingDrafts.open({ session, keys, purpose, channel })`，一次只接收一组。目的为 `handoff` 或 `followUp`，渠道为 `email` 或 `message`。同一组重新排序不新建草稿。单件邮件使用默认模板和模板中的署名标签，多件沿用编号清单并附一次署名。`list(session)` 返回请求索引，含 `revision`、`edited`、`updatedAt`。只打开过的草稿不进入工作台或本机存档。
+3. **编辑和复核**　`save(draft, text)` 同步更新内存并排队写本机安全存储。后续操作请使用返回的最新版 `draft`。遇到 `needsReview` 时保留手写正文，展示 `changes` 和最新依据 `current`。用户核对后传 `save(draft, text, current)`。再次变化会继续要求核对。`blocked` 禁止复制和确认，允许取回已有正文。`conflict` 表示该版本已被修改或丢弃，旧编辑器应保留自己的输入。用户明确丢弃时调用 `discard(draft)`。
 4. **复制**　`await store.filingDrafts.copy(draft)` 只复制已保存并通过复核的内容，不发信、不改交办状态。区分空正文、复制失败和复制期间版本变化的 `copiedPrevious`。最后一种情况下系统剪贴板已有之前的文字。
-5. **记录联系**　用户明确确认后调用 `await store.confirmFilingContact(draft)`。校验整组后登记联系，保留申报未完成状态。返回 `recorded` 后可用 `undo()` 撤销本批。`saveFailed` 表示修改只保留在内存，可用 `store.retrySave()` 重试写盘。不要再次提交联系。日志不含草稿正文。
+5. **记录联系**　用户明确确认后调用 `await store.confirmFilingContact(draft)`。校验整组后登记联系，保留申报未完成状态。返回 `recorded` 后可用 `undo()` 撤销本批，结果为 `undone`、`conflict`（含冲突事项的 `keys`）或 `stale`。新接口由页面提示，旧版完成操作的撤销可传 `{ silent: true }` 关闭内置提示。`saveFailed` 表示修改只保留在内存，可用 `store.retrySave()` 重试写盘。不要再次提交联系。日志不含草稿正文。
 
-草稿的生命周期止于档案会话。切换、恢复、重载（包括后台同步触发的重载）或退出时清除。旧会话调用返回 `sessionMismatch`。目前未支持重启恢复、跨设备共享和独立进程间并发编辑。草稿保留范围与离开前提示仍需和 Claude 对齐。
+**本机草稿**　保存或丢弃后等待 `await store.filingDrafts.flush(session)`。仅 `saved` 表示队列写入成功。`saving` 表示有更新仍在写入。`memoryOnly` 表示没有可用的安全存储或无法确认档案身份。`saveFailed` 时用 `flush(session, true)` 重试。`readFailed` 时禁止覆盖旧密文，保留用户手里的文字，先处理本机存储错误。不要用普通偏好或共享 JSON 存正文。
+
+同一目录与 `charter.json` 创建时间共同确定本机草稿的存储键，无需改旧档案。Electron 使用已有系统安全存储，独立于共享档案及其备份。移动目录不会自动带走草稿。普通重载保留同一档案的已编辑内容，旧句柄返回 `sessionMismatch`。使用新会话重新查询并校验最新来源。切换目录后仅显示新档案的草稿，清空、替换示例或恢复备份时清除对应的旧草稿。打开档案或应用检测到跨日时清理全部关联申报均办结满 90 天的草稿。未办结、完成日缺失或找不到关联记录时保留。应用关闭期间没有后台清理，不支持两台设备同步草稿或多个进程同时写同一份草稿。
+
+## 总览与全局搜索
+
+以下函数从 `desktop/src/state/` 对应模块导入，首参为 `store`。请求带打开工作区时的 `session`，可选 `group` 沿用现有品牌 ID、未归入品牌标识或全部公司。过期会话、档案不可用及无效品牌分别返回 `sessionMismatch`、`unavailable` 和 `invalidScope`。品牌被删除时禁止自动扩大范围。切换品牌后清空旧命中并重查。
+
+| 模块和调用 | 返回与接线约定 |
+|---|---|
+| `workbench.getWorkQueue(store, { session, group })` | `items` 为可行动队列，`preview` 最多三项。逾期申报、已过期文件、需要跟进、今天至 30 天内到期、原件缺失依次排列。已联系未到跟进日只进 `waiting`，逾期优先。每个申报只分入一个队列，`counts[k]` 与 `rows[k].length` 一致。用 `key` 调用申报定位，文件按 `documentID` 进入详情。`collapsed` 默认关闭，用 `setWorkQueueCollapsed(store, session, collapsed)` 记住本机折叠状态 |
+| `workbench.getWorkbench(store, { session, group, horizon })` | 明细统计。默认查看未来 30 天，可设 0–365 天。逾期、今天、将来及催办可能交叠，`filings.all` 按完整键去重。缺件按应有条目、异常按现行文件计，两者有重叠。另有 `unverified` 和只列已编辑项的 `drafts`。恢复草稿用 `store.filingDrafts.validate(handle)`，避免重新创建已删除内容。跨公司草稿只在能看到全部涉及公司的品牌范围显示 |
+| `companyShortcuts.getCompanyShortcuts(store, { session, group })` | 返回本机当前目录的 `pinned`、`recent` 公司 ID。实际打开公司页后用 `updateCompanyShortcuts(store, { session, companyID, action })`，支持 `visit / pin / unpin / forget`。最近去重保留五家。写入成功后由调用方重新查询。旧路由的全局最近访问不自动迁入 |
+| `globalSearch.searchWorkspace(store, { session, group, query, kinds, limit })` | 公司、人员、中介、现行文件统一搜索。支持简繁、全半角和跨字段多词匹配。`total` 截断前计数，`hits` 默认 30 条、最多 100 条。按 `kind` 与 `id` 定位，用 `sameName`、`subtitle` 和 `matchedFields` 辅助区分。品牌范围只列关联人员、对应中介和公司档案。个人文件只参与全局检索。不读原件或检索正文和内部备注。可在空闲时调用 `prepareWorkspaceSearch(store, { session, group })` 预建索引 |
+| `globalSearch.resolveSearchTarget(store, hit, action)` | 默认 `open` 打开详情。公司另有 `filings / missing / packet / structure`。返回目标，不触发业务写入。显式复制用 `await copySearchValue(store, hit, field)`，支持显示标题、非空公司注册编号。遇到 `changed`、`notFound` 时重查。`copiedPrevious` 表示写入剪贴板后来源已变化 |
 
 ## 注册地址变更
 
@@ -91,7 +105,7 @@
 - **事项身份**　沿用 `domain/engine.ts` 的完整事项键。周期事项使用规则、公司、原始截止日，事件项还包含变更 ID。人工改期不改键。换证、跨期或规则重算可能产生新键，不得只凭同公司同规则继承旧草稿。当前 `openObligations` 对每个周期规则只列最早未完成项，定位和历史查询还需核对全量记录。
 - **业务历史**　保留旧版 `pending / drafted / handedOff / waiting / done` 数据和日志。界面可只显示未完成与已完成。原有 `Store.draft` 会改交办状态，不能用于自动保存。旧版催办日志可能只表示复制，不能据此补写确认发送。经办方依次取事项指定、规则指定、公司默认，提醒和表格使用同一结果。
 - **工作区**　本机视角包括筛选、滚动、股权图日期与缩放。拟对每个工作区使用持久标识，打开、切换与恢复时更新会话代次，旧异步任务禁止写进新会话。5.6.1 以路径区分导入草稿，同一路径恢复备份时须再核对来源。不要把路径当作跨设备永久标识。
-- **隐私**　邮件正文、收件人和导出计划默认按本机私有草稿设计。重启恢复、保留期及系统安全存储需对齐。首轮原型可用内存，但界面不能声称已落盘。界面视角不写进共享业务集合。日志只记录必要标识和结果，不记录正文或原件内容。
+- **隐私**　邮件正文、收件人和导出计划默认按本机私有草稿设计。邮件与消息草稿按本机安全存储返回值显示是否已落盘，导出计划仍只在内存保留。界面视角不写进共享业务集合。日志只记录必要标识和结果，不记录正文或原件内容。
 - **提交**　预览记录参与计算的对象及修订依据。执行时重新检查工作区、目标和版本，冲突返回可恢复结果。新增批量操作区分已成功、待确认和失败行，重试不重复归档。关键写入等待实际保存成功再报告，撤销限定本次修改。现有串行队列和补偿回滚不保证跨设备原子性。同步盘发现分歧应暂停覆盖并保留两份，离线并发仍需双端验证。
 
 ## 后续功能的可复用能力
@@ -118,6 +132,7 @@
 
 ```sh
 npm test -- src/test/v6-baseline.test.ts src/test/archivePreflight.test.ts src/test/filing{Target,FollowUp,Contacts,Text,Drafts}.test.ts --maxWorkers=2 --minWorkers=1
+npm test -- src/test/{workbench,workQueue,companyShortcuts,globalSearch,workspaceSearch,workspacePerf,draftStorage,filingDraftText}.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/addressChange.test.ts src/test/eventDeadlines.test.ts --maxWorkers=2 --minWorkers=1
 npm test -- src/test/packet{Selection,Plan,Protection,Recovery,Output,History}.test.ts --maxWorkers=2 --minWorkers=1
 ./node_modules/.bin/tsc --noEmit
@@ -126,4 +141,4 @@ npm test -- --maxWorkers=2 --minWorkers=1
 
 `src/test/fixtures/charter-5.6.1-v1.json` 是手工构造的精简虚构格式 1 备份内容。测试以 JSZip 在内存中组装，独立于当前导出器，验证旧回执、发送记录、自定义模板、改期、跟进、撤销及同日多次变更。另用内置模板和完整示例档案检查预检结果和只读约束。尚未验证真实档案迁移、系统通知投递和跨设备同步。
 
-Claude 首轮回传请包含基线 SHA、未同步改动、Figma Frame、每个动作的输入输出与异常，以及草稿保留和返回行为。优先确认窄窗打开目标、一次邮件涉及多公司时的分组、离开后恢复范围、模板保存粒度。Codex 收到后给出可编译的类型和可运行的假数据，按同一份契约验收。交接时分别列明本地分支与 SHA、远程分支与 SHA、推送状态、测试结果和未覆盖平台。
+已按 Claude 首轮交接报告调整业务接口。待联调项包括返回时恢复筛选与多选、统一准备文件包快捷键、指定联系日期与对接人、重启后按变更 ID 撤销地址变更、真实系统安全存储和双端同步验证。跨品牌合写与多件邮件格式仍需产品确认。交接时分别列明云端工作区分支与 SHA、远程分支与 SHA、推送状态、测试结果和未覆盖平台。

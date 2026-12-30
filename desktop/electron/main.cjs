@@ -118,11 +118,17 @@ handle("backup_decrypt", (src, dst, password) => backupCrypto.decryptFile(src, d
 const secretFile = (key) => path.join(app.getPath("userData"), `secret-${String(key).replace(/[^a-z0-9-]/gi, "")}.bin`);
 handle("secret_set", async (key, value) => {
   if (value == null) { await fsp.rm(secretFile(key), { force: true }); return; }
+  if (String(key).startsWith("filing-drafts-") && safeStorage.getSelectedStorageBackend?.() === "basic_text")
+    throw new Error("本机没有可用的安全存储");
   if (!safeStorage.isEncryptionAvailable()) throw new Error("这台电脑的系统钥匙串不可用，无法保存密码");
   await writeAtomic(secretFile(key), safeStorage.encryptString(String(value)));
 });
 handle("secret_get", async (key) => {
-  try { return safeStorage.decryptString(await fsp.readFile(secretFile(key))); } catch { return null; }
+  try { return safeStorage.decryptString(await fsp.readFile(secretFile(key))); }
+  catch (error) {
+    if (String(key).startsWith("filing-drafts-") && error.code !== "ENOENT") throw new Error("无法读取本机草稿");
+    return null;
+  }
 });
 handle("backup_is_encrypted", (file) => backupCrypto.isEncrypted(file));
 handle("zip_files", async (target, entries) => {

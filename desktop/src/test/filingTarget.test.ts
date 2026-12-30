@@ -84,6 +84,41 @@ describe("6.0 申报定位", () => {
     expect(resolveFilingTarget(disabled, request)).toEqual({ kind: "notFound" });
   });
 
+  it("非当前期仅附上同公司同规则的唯一当期事项，不改变原目标", () => {
+    const ctx = context();
+    const next = { ...request, key: "hk.annual-return|c1|2027-02-12" };
+    const target = ctx.allObligations.find(o => o.key === next.key)!;
+    const active = ctx.openObligations.find(o => o.key === current)!;
+    expect(resolveFilingTarget(ctx, next)).toEqual({ kind: "notCurrent", obligation: target, current: active });
+    for (const openObligations of [
+      ctx.openObligations.filter(o => o.key !== current),
+      [...ctx.openObligations, { ...active, key: "another" }],
+    ]) {
+      expect(resolveFilingTarget({ ...ctx, openObligations }, next)).toEqual({ kind: "notCurrent", obligation: target });
+    }
+  });
+
+  it("同公司同日的另一笔变更不能充当当期事项", () => {
+    const ctx = context();
+    const key = "hk.address-change|c1|2026-02-09|a";
+    const openObligations = ctx.openObligations.filter(o => o.key !== key);
+    expect(resolveFilingTarget({ ...ctx, openObligations }, { ...request, key })).toEqual({
+      kind: "notCurrent", obligation: ctx.allObligations.find(o => o.key === key),
+    });
+  });
+
+  it("不再生成的事项只按唯一历史记录返回仍存在的公司，不猜测键内的公司", () => {
+    const ctx = { ...context(), allObligations: [], openObligations: [], hasCompany: (id: string) => id === "c1" };
+    const key = "opaque";
+    const record = { ...ctx.records.find(r => r.key === current)!, key };
+    const stale = { ...request, key };
+    expect(resolveFilingTarget({ ...ctx, records: [record] }, stale)).toEqual({ kind: "notFound", companyID: "c1" });
+    expect(resolveFilingTarget({ ...ctx, records: [] }, request)).toEqual({ kind: "notFound" });
+    expect(resolveFilingTarget({ ...ctx, hasCompany: () => false }, request)).toEqual({ kind: "notFound" });
+    const records = [record, { ...record, companyID: "c2" }];
+    expect(resolveFilingTarget({ ...ctx, records }, stale)).toEqual({ kind: "notFound" });
+  });
+
   it("优先拒绝其他工作区或旧会话，加载期间不返回旧档案", () => {
     const ctx = { ...context(), unavailable: true };
     for (const session of ["B:1", "A:2", ""]) {

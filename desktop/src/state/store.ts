@@ -70,7 +70,8 @@ const emptyData = (): Data => ({
 
 export interface Toast { id: string; text: string; action?: () => void; kind: "success" | "failure" | "calendar-error" | "overdue" | "missing" | "duplicate"; actionTitle: string; leaving?: boolean }
 export interface UndoEntry { id: string; label: string; before: Data; after: Data; parts: Part[]; createdFiles: string[] }
-export interface CompletionResult { text: string; undo: () => void }
+export type FilingUndoResult = { kind: "undone" } | { kind: "conflict"; keys: string[] } | { kind: "stale" };
+export interface CompletionResult { text: string; undo: (options?: { silent?: boolean }) => FilingUndoResult }
 
 export const ungrouped = "__ungrouped__";
 export const nonArchiveTypeIDs = new Set(["common.receipt", "common.confirmation"]);
@@ -294,8 +295,9 @@ export class Store {
     if (mode === "copy" && this.data.settings.calendarName === localCalendarName) { this.saveSettings((s) => { s.calendarName = "Charter"; }); await this.flushWrites(); }
   }
 
-  async load() {
-    this.resetFilingSession();
+  async load(replaced = false) {
+    // 先使旧句柄失效。确认目录和创建标记后，才允许已编辑的草稿进入新会话。
+    this._filingSession = uuid();
     const gen = ++this.loadGeneration;
     this.isLoading = true;
     this.loadFailed = true;
@@ -334,6 +336,8 @@ export class Store {
       const modified = await f.modificationDates();
       if (gen !== this.loadGeneration) return;
       this.data = next;
+      await this.filingDrafts.reload(this.filingSession, replaced);
+      if (gen !== this.loadGeneration) return;
       this.lastLoaded = modified;
       this.undoStack = []; this.redoStack = [];
       this.recoveryRequired = false;
@@ -378,7 +382,7 @@ export class Store {
     this.today = today;
     const changed = Object.keys(now).some((k) => now[k] !== this.lastLoaded[k]);
     if (changed) await this.load();
-    else if (dayChanged) { this.applyDuePendingChanges(); this.afterChange(); }
+    else if (dayChanged) { this.filingDrafts.prune(); this.applyDuePendingChanges(); this.afterChange(); }
   }
 
   /** 把这些集合写回文件夹（按顺序排队，不会交错写入）。 */
@@ -845,9 +849,9 @@ export class Store {
   private _filingSession = uuid();
   get filingSession(): string { return this._filingSession; }
   readonly filingDrafts = new FilingDrafts(() => this);
-  resetFilingSession() {
+  resetFilingSession(replaced = false) {
     this._filingSession = uuid();
-    this.filingDrafts.dropPreviousSessions();
+    this.filingDrafts.reset(replaced);
   }
 
   resolveFilingTarget(request: FilingTargetRequest): FilingTargetResult {
@@ -857,6 +861,7 @@ export class Store {
       get allObligations() { return store.allObligations; },
       get openObligations() { return store.openObligations; },
       records: this.data.records,
+      hasCompany: id => this.data.companies.filter(c => c.id === id).length === 1,
       companyIDsForFilter: group => this.companyIDsForFilter(group), responsibleParty: this.responsibleParty,
     }, request);
   }
@@ -886,15 +891,16 @@ export class Store {
     });
     // Immer 保留未修改的对象引用。只要一条记录被替换或移除，就整批停止撤销。
     const after = snapshot();
-    return () => {
+    return (options?: { silent?: boolean }): FilingUndoResult => {
       if (session !== this.filingSession || this.isLoading || this.loadFailed || this.isImporting) {
-        this.showToast("档案已切换或暂不可用，无法撤销这次操作。", undefined, "撤销", "failure");
-        return;
+        if (!options?.silent) this.showToast("档案已切换或暂不可用，无法撤销这次操作。", undefined, "撤销", "failure");
+        return { kind: "stale" };
       }
       const current = snapshot();
-      if ([...after].some(([key, record]) => current.get(key) !== record)) {
-        this.showToast("相关申报已有新改动，无法撤销这次操作。", undefined, "撤销", "failure");
-        return;
+      const keys = [...after.keys()].filter(key => current.get(key) !== after.get(key));
+      if (keys.length) {
+        if (!options?.silent) this.showToast("相关申报已有新改动，无法撤销这次操作。", undefined, "撤销", "failure");
+        return { kind: "conflict", keys };
       }
       this.commit(d => {
         for (let i = d.records.length - 1; i >= 0; i--) {
@@ -905,6 +911,7 @@ export class Store {
           else d.records.splice(i, 1);
         }
       });
+      return { kind: "undone" };
     };
   }
 
@@ -954,7 +961,8 @@ export class Store {
     const { draft } = state;
     const keys = new Set(draft.keys);
     const items = this.openObligations.filter(o => keys.has(o.key));
-    const undo = this.recordFilingContact(items, draft.source.recipient.partyID, draft.channel === "email" ? "邮件" : "消息");
+    const revert = this.recordFilingContact(items, draft.source.recipient.partyID, draft.channel === "email" ? "邮件" : "消息");
+    const undo = () => revert({ silent: true });
     await this.flushWrites();
     if (draft.session !== this.filingSession) return { kind: "sessionMismatch" as const };
     // 保留内存改动供 retrySave 重试，避免再次追加联系日志。
@@ -2670,7 +2678,7 @@ export class Store {
       return;
     }
     await this.refreshSnapshots();
-    await this.load();
+    await this.load(true);
     this.onDataCleared?.();
     this.showToast(`已恢复到 ${snapshotTitle(s.date)} 的状态。`);
   }
@@ -2704,7 +2712,7 @@ export class Store {
     const empty = { companies: [], people: [], holdings: [], appointments: [], parties: [], documents: [], records: [], changes: [], groups: [], requests: [], inbox: [], trash: [], sends: [] };
     try { await this.persistCollections(empty); }
     catch (e) { this.setError(`清空失败，数据没有改动：${(e instanceof Error ? e.message : String(e))}。请确认数据文件夹可写入后重试。`); return; }
-    this.resetFilingSession();
+    this.resetFilingSession(true);
     this.data = { ...this.data, ...empty };
     this.afterChange();
     const p = platform();

@@ -15,7 +15,19 @@ function ready(state: FilingDraftState) {
   return state.draft;
 }
 
-describe("申报联络草稿，仅会话内保留", () => {
+describe("申报联络草稿与会话隔离", () => {
+  it("撤销仅返回冲突的完整键，旧会话返回 stale，不弹重复提示", async () => {
+    const { drafts, request, s, a, b } = await setup();
+    const draft = ready(drafts.open({ ...request, keys: [a.key, b.key] }));
+    const result = await s.confirmFilingContact(draft);
+    if (result.kind !== "recorded") throw new Error(result.kind);
+    s.setObligationNote(b, "后续记录");
+    const toast = vi.spyOn(s, "showToast");
+    expect(result.undo()).toEqual({ kind: "conflict", keys: [b.key] });
+    await s.load();
+    expect(result.undo()).toEqual({ kind: "stale" });
+    expect(toast).not.toHaveBeenCalled();
+  });
   it("按完整事项集合、用途和渠道隔离，顺序或重复选择不影响恢复", async () => {
     const { drafts, request, a, b } = await setup();
     const group = { ...request, keys: [a.key, b.key] };
@@ -159,9 +171,11 @@ describe("申报联络草稿，仅会话内保留", () => {
     expect(drafts.open(request)).toEqual({ kind: "unavailable" });
     expect(await drafts.copy(original)).toEqual({ kind: "unavailable" });
     await s.load();
-    expect(drafts.list(s.filingSession)).toEqual({ kind: "listed", requests: [] });
+    expect(drafts.list(s.filingSession)).toMatchObject({ kind: "listed", requests: [{ edited: true, session: s.filingSession }] });
     expect(drafts.open(request)).toEqual({ kind: "sessionMismatch" });
     const again = ready(drafts.open({ ...request, session: s.filingSession }));
+    expect(again.text).toBe(original.text);
+    expect(again.revision).not.toBe(original.revision);
     await p.copyTree("/A", "/B");
     await s.changeDataRoot("/B");
     expect(drafts.list(again.session)).toEqual({ kind: "sessionMismatch" });
@@ -202,7 +216,7 @@ describe("明确确认申报联络", () => {
       expect(record?.log).toEqual([expect.objectContaining({ action: "sent", channel: "邮件", partyID: "default" })]);
     }
     expect(s.openObligations.find(o => o.key === annual.key)?.record).toBe(annual.record);
-    result.undo();
+    expect(result.undo()).toEqual({ kind: "undone" });
     await s.flushWrites();
     expect(s.data.records).toEqual(before);
   });
