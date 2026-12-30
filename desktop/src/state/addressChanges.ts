@@ -16,8 +16,12 @@ export interface AddressChangeRequest {
 }
 
 export type AddressPatch = Pick<Data, "changes"> & Partial<Pick<Data, "companies" | "documents">>;
-export type AddressWriteResult = { kind: "saved" } | { kind: "sessionMismatch" | "unavailable" | "conflict" | "externalChange" | "saveFailed" | "recoveryRequired" };
-export type AddressWrite = (session: string, prepare: () => Promise<AddressPatch | null>, evidenceID?: string) => Promise<AddressWriteResult>;
+export type UndoAddressConflictReason = "filingHandled" | "addressChanged" | "missingEvidence";
+type UndoConflict = { kind: "conflict"; reason: UndoAddressConflictReason };
+type WriteFailure = { kind: "sessionMismatch" | "unavailable" | "externalChange" | "saveFailed" | "recoveryRequired" };
+export type UndoAddressChangeResult = { kind: "undone" } | UndoConflict | WriteFailure;
+export type AddressWriteResult = { kind: "saved" } | { kind: "conflict"; reason?: UndoAddressConflictReason } | WriteFailure;
+export type AddressWrite = (session: string, prepare: () => Promise<AddressPatch | UndoConflict | null>, evidenceID?: string) => Promise<AddressWriteResult>;
 
 function documentInfo(d: Document) {
   return { id: d.id, typeID: d.typeID, name: d.title || d.originalFileName, issueDate: d.issueDate,
@@ -122,41 +126,55 @@ function hasLaterAddress(change: ChangeRecord, other: ChangeRecord, enteredLater
   return enteredLater;
 }
 
-/** 只撤销这笔记录、地址和本次新增的文件标记。无法证明前值时保留现有资料。 */
-async function reverse(s: Store, id: string): Promise<AddressPatch | null> {
+const conflict = (reason: UndoAddressConflictReason): UndoConflict => ({ kind: "conflict", reason });
+
+/** 在同一次写入队列的检查中确定原因，不在失败后根据另一份档案猜测。 */
+async function reverse(s: Store, id: string): Promise<AddressPatch | UndoConflict> {
   const { changes, companies, documents, records } = s.data;
   const index = changes.findIndex(c => c.id === id);
   const change = changes[index], undo = change?.addressUndo;
-  if (!id || !undo || undo.version !== 1 || change.kind !== "addressChange" || !change.companyID ||
-    changes.some((c, i) => i !== index && c.id === id) || typeof undo.before !== "string" || typeof undo.after !== "string" ||
-    !Array.isArray(undo.markedDocumentIDs) || undo.markedDocumentIDs.some(key => typeof key !== "string" || !key)) return null;
+  if (!id || change?.kind !== "addressChange" || !change.companyID || changes.some((c, i) => i !== index && c.id === id))
+    return conflict("missingEvidence");
   const companyID = change.companyID;
   const owners = companies.filter(c => c.id === companyID);
-  if (owners.length !== 1) return null;
+  if (owners.length !== 1) return conflict("missingEvidence");
+  // 动态生成的未操作事项没有记录。已留痕的申报优先提示另记更正，同日事件按变更 ID 区分。
+  if (records.some(r => r.changeID === id || r.key.endsWith("|" + id))) return conflict("filingHandled");
+  if (changes.some((c, i) => i !== index && c.companyID === companyID && c.kind === "addressChange" &&
+    hasLaterAddress(change, c, i > index))) return conflict("addressChanged");
+
+  if (!undo || undo.version !== 1 || typeof undo.before !== "string" || typeof undo.after !== "string" ||
+    !Array.isArray(undo.markedDocumentIDs) || undo.markedDocumentIDs.some(key => typeof key !== "string" || !key))
+    return conflict("missingEvidence");
   const scheduled = !!change.pending;
-  if (scheduled && (change.pending?.field !== "registeredAddress" || change.pending.value !== undo.after)) return null;
+  if (scheduled && (change.pending?.field !== "registeredAddress" || change.pending.value !== undo.after))
+    return conflict("missingEvidence");
   if (change.appliedOn !== undefined || undo.applied !== undefined) {
     if (!scheduled || !undo.applied || typeof undo.applied.before !== "string" ||
       typeof change.appliedOn !== "string" || change.appliedOn !== undo.applied.on ||
-      parseDay(change.appliedOn) !== change.appliedOn || change.appliedOn < change.effectiveOn || change.appliedOn > s.today) return null;
+      parseDay(change.appliedOn) !== change.appliedOn || change.appliedOn < change.effectiveOn || change.appliedOn > s.today)
+      return conflict("missingEvidence");
   }
   const waiting = scheduled && !change.appliedOn;
-  if (waiting ? change.effectiveOn <= s.today : owners[0].registeredAddress !== undo.after) return null;
-  if (records.some(r => r.changeID === id || r.key.endsWith("|" + id))) return null;
+  if (waiting && change.effectiveOn <= s.today) return conflict("missingEvidence");
 
   const mark = new Set(undo.markedDocumentIDs);
   const marked = documents.filter(d => mark.has(d.id));
   if (mark.size !== undo.markedDocumentIDs.length || marked.length !== mark.size ||
-    marked.some(d => !d.needsUpdate || d.owner.kind !== "company" || d.owner.id !== companyID)) return null;
+    marked.some(d => !d.needsUpdate || d.owner?.kind !== "company" || d.owner.id !== companyID))
+    return conflict("missingEvidence");
   const laterKinds = new Set<ChangeRecord["kind"]>();
-  for (const [i, c] of changes.entries()) {
-    if (i === index || c.companyID !== companyID) continue;
-    if (c.kind === "addressChange" && hasLaterAddress(change, c, i > index)) return null;
-    // 另一笔变更也可能要求同一文件更新，不能随本次撤销清掉该标记。
-    if (mark.size && i > index && !c.correction && !c.backfill) laterKinds.add(c.kind);
+  // 另一笔变更也可能要求同一文件更新，不能随本次撤销清掉该标记。
+  for (let i = index + 1; mark.size && i < changes.length; i++) {
+    const c = changes[i];
+    if (c.companyID === companyID && !c.correction && !c.backfill) laterKinds.add(c.kind);
   }
-  for (const kind of laterKinds) if (s.affectedDocuments(kind, companyID).some(d => mark.has(d.id))) return null;
-  if (await fingerprint(change, undo.before, undo.after, marked) !== undo.fingerprint) return null;
+  for (const kind of laterKinds) {
+    if (s.affectedDocuments(kind, companyID).some(d => mark.has(d.id))) return conflict("missingEvidence");
+  }
+  // 先验证保存时的后值，避免把撤销依据本身损坏误报为公司后来改了地址。
+  if (await fingerprint(change, undo.before, undo.after, marked) !== undo.fingerprint) return conflict("missingEvidence");
+  if (!waiting && owners[0].registeredAddress !== undo.after) return conflict("addressChanged");
 
   const patch: AddressPatch = { changes: changes.filter(c => c.id !== id) };
   if (!waiting) {
@@ -167,9 +185,11 @@ async function reverse(s: Store, id: string): Promise<AddressPatch | null> {
   return patch;
 }
 
-export async function undoAddressChange(s: Store, { session, changeID }: UndoAddressChangeRequest, write: AddressWrite) {
+export async function undoAddressChange(s: Store, { session, changeID }: UndoAddressChangeRequest, write: AddressWrite): Promise<UndoAddressChangeResult> {
   const result = await write(session, () => reverse(s, changeID));
-  return result.kind === "saved" ? { kind: "undone" as const } : result;
+  // 写入期间快照发生变化，队列会回滚，此时已无法依据原快照安全撤销。
+  if (result.kind === "conflict") return conflict(result.reason ?? "missingEvidence");
+  return result.kind === "saved" ? { kind: "undone" } : result;
 }
 
 export function previewAddressChange(s: Store, input: AddressChangeRequest, write: AddressWrite) {

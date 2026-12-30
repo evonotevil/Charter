@@ -1,6 +1,6 @@
 import { searchForms } from "./search";
 
-export type SearchKind = "company" | "person" | "party" | "document";
+export type SearchKind = "company" | "person" | "party" | "document" | "filing";
 const matchFields = ["title", "subtitle", "alias", "identifier", "context"] as const;
 export type SearchMatchField = typeof matchFields[number];
 const nameFields = ["title", "identifier", "alias"] as const;
@@ -12,11 +12,16 @@ export interface SearchEntry {
   aliases?: readonly string[];
   identifiers?: readonly string[];
   context?: readonly string[];
+  /** 改期后的实际截止日，只用于同等相关的申报排序。 */
+  filingDue?: string;
 }
 
-type Hit = Pick<SearchEntry, "kind" | "id" | "title" | "subtitle">;
+type Hit = Pick<SearchEntry, "id" | "title" | "subtitle"> &
+  ({ kind: "filing"; key: string } | { kind: Exclude<SearchKind, "filing"> });
+export type SearchHit = Hit & { matchedFields: SearchMatchField[] };
 interface Row {
   hit: Hit;
+  filingDue?: string;
   fields: Record<SearchMatchField, string[]>;
 }
 
@@ -83,7 +88,8 @@ export function createWorkspaceIndex(entries: readonly SearchEntry[]) {
     if (!entry || typeof entry.title !== "string" || !entry.title.trim()) continue;
     const { kind, id, title, subtitle, identifiers = [], aliases = [], context = [] } = entry;
     rows.push({
-      hit: { kind, id, title, subtitle },
+      hit: kind === "filing" ? { kind, id, key: id, title, subtitle } : { kind, id, title, subtitle },
+      filingDue: entry.filingDue,
       fields: { title: forms([title], memo), subtitle: forms([subtitle], memo), alias: forms(aliases, memo),
         identifier: forms(identifiers, memo), context: forms(context, memo) },
     });
@@ -91,13 +97,15 @@ export function createWorkspaceIndex(entries: readonly SearchEntry[]) {
 
   // 同分顺序只排一次。查询时按匹配等级收集有限条结果，同时统计全部命中。
   const byName = new Intl.Collator("zh", { numeric: true }).compare;
-  rows.sort(({ hit: a }, { hit: b }) =>
-    Number(b.kind === "company") - Number(a.kind === "company") || byName(a.title, b.title) ||
+  const priority = (kind: SearchKind) => kind === "company" ? 0 : kind === "filing" ? 1 : 2;
+  rows.sort(({ hit: a, filingDue: da }, { hit: b, filingDue: db }) =>
+    priority(a.kind) - priority(b.kind) ||
+    (a.kind === "filing" ? (da ?? "").localeCompare(db ?? "") : 0) || byName(a.title, b.title) ||
     (a.id < b.id ? -1 : a.id > b.id ? 1 : a.kind.localeCompare(b.kind)));
 
   function search(query: string, options: { kinds?: readonly SearchKind[]; limit?: number } = {}) {
     const text = query.trim().replace(/\s+/g, " ");
-    const hits: (Hit & { matchedFields: SearchMatchField[] })[] = [];
+    const hits: SearchHit[] = [];
     if (!text) return { total: 0, hits };
     const phrase = forms([text]);
     const tokens = text.includes(" ") ? text.split(" ").map(t => forms([t])) : [phrase];
